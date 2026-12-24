@@ -26,9 +26,9 @@ if(_t==='light'||_t==='dark')document.documentElement.setAttribute('data-theme',
 <style>
 :root{
   --paper:#f5f0e4; --paper-2:#efe8d6; --edge:#e2d8bf;
-  --ink:#2b2620; --muted:#8b8069; --rule:#d8ccb0;
+  --ink:#2b2620; --muted:#6d634e; --rule:#d8ccb0;
   --frame:#fffdf6; --frame-line:rgba(43,38,32,.14);
-  --grease:#c0392b; --accent:#1f4e79; --accent-ink:#14385a;
+  --grease:#b03325; --accent:#1f4e79; --accent-ink:#14385a;
   --ok-bg:#e8f2e2; --ok-line:#b9d6a6;
   --well:#e9e2cd;                    /* fondo dietro le immagini */
   --mat:#ffffff;                     /* passe-partout thumb in admin */
@@ -116,13 +116,15 @@ body{
   padding:5px 11px;border-radius:7px 7px 3px 3px}
 .tab:hover{background:var(--frame)}
 .tab.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.tab .n{opacity:.6;margin-left:4px}
+.tab .n{opacity:.85;margin-left:4px}
 
 form.search{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
 input[type=text],input[type=search],input:not([type]){
   font-family:var(--mono);font-size:13px;color:var(--ink);background:var(--frame);
   border:1px solid var(--edge);border-radius:6px;padding:7px 10px}
-input:focus{outline:2px solid var(--accent);outline-offset:1px}
+input:focus,.shot:focus-visible,summary:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lb button:focus-visible{outline-color:#f2ece0}
+form.search input[type=search]{width:300px;max-width:100%}
 button,.btn{font-family:var(--mono);font-size:12px;letter-spacing:.05em;text-transform:uppercase;
   color:var(--paper);background:var(--ink);border:1px solid var(--ink);border-radius:6px;
   padding:7px 12px;cursor:pointer}
@@ -134,9 +136,16 @@ a{color:var(--accent)}
 .flash{background:var(--ok-bg);border:1px solid var(--ok-line);border-radius:8px;
   padding:10px 12px;margin:12px 0;font-family:var(--mono);font-size:13px}
 
+/* conferma nel pannello: resta in vista anche tornando alla riga modificata */
+.toast{position:sticky;top:8px;z-index:6;box-shadow:var(--shadow)}
+table.ws tr[id]{scroll-margin-top:64px}
+
 /* ---- Upload slot ---- */
 .slot{border:1.5px dashed var(--edge);background:var(--paper-2);border-radius:10px;
   padding:12px 14px;margin:14px 0}
+.slot summary{cursor:pointer;color:var(--muted)}
+.slot summary h2{display:inline;margin:0}
+.slot[open] summary{margin-bottom:10px}
 .slot h2{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;
   color:var(--muted);margin:0 0 10px}
 .slot form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -247,7 +256,7 @@ select{font-family:var(--mono);font-size:12px;color:var(--ink);background:var(--
   background:var(--frame);border:1px solid var(--edge);border-radius:999px;padding:3px 10px}
 .chip:hover{background:var(--paper-2)}
 .chip.on{background:var(--accent-ink);border-color:var(--accent-ink);color:var(--paper)}
-.chip .n{opacity:.6;margin-left:5px}
+.chip .n{opacity:.85;margin-left:5px}
 .chip-off{font-family:var(--mono);font-size:11px;color:var(--grease)}
 .chips.small{margin:6px 0 0;gap:4px}
 .chips.small .chip{font-size:9.5px;padding:1px 7px}
@@ -338,7 +347,16 @@ ol.note{padding-left:20px;line-height:1.7}
   /* niente hover "appiccicoso" sul tocco: il sollevamento resta solo al tap/apertura */
   .frame:hover{transform:none;box-shadow:var(--shadow)}
 }
-@media (max-width:560px){.mast h1{font-size:22px}body{padding:18px 12px 52px}}
+@media (max-width:560px){
+  .mast h1{font-size:22px} body{padding:18px 12px 52px}
+  /* telefono: una riga per gli album, una per la ricerca, poi subito le immagini */
+  .mast{gap:8px 12px;padding-bottom:8px;margin-bottom:10px} .mast .stamp{display:none}
+  .bar{margin:8px 0}
+  .tabs,.bar+.chips{flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-bottom:4px}
+  .tab,.bar+.chips .chip{flex:none}
+  form.search{width:100%;margin-left:0} form.search input[type=search]{flex:1 1 100%}
+  .slot input[type=text]{flex:1 1 100%}
+}
 </style>
 </head>
 <body>
@@ -398,12 +416,12 @@ function theme_foot(?array $pager = null, string $footRight = 'Archivio privato'
 </footer>
 </div><!-- /wrap -->
 <?php if ($withLightbox): ?>
-<div class="lb" id="lb" aria-hidden="true">
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Immagine ingrandita" aria-hidden="true">
   <button type="button" data-lb="close" aria-label="Chiudi">ESC ✕</button>
   <button type="button" class="nav prev" data-lb="prev" aria-label="Precedente">‹</button>
-  <img id="lb-img" src="" alt="">
+  <img id="lb-img" alt="">
   <button type="button" class="nav next" data-lb="next" aria-label="Successivo">›</button>
-  <div class="lb-cap" id="lb-cap"></div>
+  <div class="lb-cap" id="lb-cap" aria-live="polite"></div>
 </div>
 <?php endif; ?>
 <script>
@@ -411,11 +429,10 @@ function theme_foot(?array $pager = null, string $footRight = 'Archivio privato'
   /* ---- copia negli appunti ---- */
   document.addEventListener('click',function(e){
     var b=e.target.closest('[data-copy]'); if(!b) return;
-    var txt=b.getAttribute('data-copy');
-    navigator.clipboard.writeText(txt).then(function(){
-      var old=b.textContent; b.textContent='copiato ✓';
-      setTimeout(function(){b.textContent=old;},1100);
-    });
+    if(b.hasAttribute('data-busy')) return;
+    var old=b.textContent; b.setAttribute('data-busy','');
+    copyText(b.getAttribute('data-copy')).then(function(){return 'copiato ✓';},function(){return 'copia non riuscita';})
+      .then(function(msg){ b.textContent=msg; setTimeout(function(){b.textContent=old;b.removeAttribute('data-busy');},1300); });
   });
 
   /* ---- toggle tema chiaro/scuro ---- */
@@ -536,17 +553,28 @@ function theme_foot(?array $pager = null, string $footRight = 'Archivio privato'
   /* ---- lightbox ---- */
   var lb=document.getElementById('lb'); if(!lb) return;
   var img=document.getElementById('lb-img'), cap=document.getElementById('lb-cap');
-  var shots=[].slice.call(document.querySelectorAll('[data-full]')), cur=-1;
+  var shots=[].slice.call(document.querySelectorAll('[data-full]')), cur=-1, from=null;
   if(shots.length<2) lb.classList.add('single');
   function show(i){
-    if(i<0||i>=shots.length) return; cur=i;
-    var el=shots[i];
+    if(i<0||i>=shots.length) return;
+    var el=shots[i], opening=!lb.classList.contains('on');
+    cur=i;
     img.src=el.getAttribute('data-full');
     img.alt=el.getAttribute('data-title')||'';
-    cap.textContent=(el.getAttribute('data-title')||'')+'  ·  '+(el.getAttribute('data-meta')||'');
-    lb.classList.add('on'); lb.setAttribute('aria-hidden','false');
+    cap.textContent=(el.getAttribute('data-title')||'')+'  ·  '+(el.getAttribute('data-meta')||'')+'  ·  '+(i+1)+' / '+shots.length;
+    if(opening){
+      from=el;
+      lb.classList.add('on'); lb.setAttribute('aria-hidden','false');
+      document.documentElement.style.overflow='hidden';
+      lb.querySelector('[data-lb="close"]').focus();
+    }
+    if(shots[i+1]) new Image().src=shots[i+1].getAttribute('data-full');   // la prossima, gia' pronta
   }
-  function close(){lb.classList.remove('on');lb.setAttribute('aria-hidden','true');img.src='';}
+  function close(){
+    lb.classList.remove('on');lb.setAttribute('aria-hidden','true');img.removeAttribute('src');
+    document.documentElement.style.overflow='';
+    var back=shots[cur]||from; if(back) back.focus();                      // si riparte dall'ultima vista
+  }
   document.addEventListener('click',function(e){
     var s=e.target.closest('[data-full]');
     if(s){e.preventDefault();show(shots.indexOf(s));return;}
@@ -558,8 +586,16 @@ function theme_foot(?array $pager = null, string $footRight = 'Archivio privato'
   });
   lb.addEventListener('click',function(e){if(e.target===lb) close();});
   document.addEventListener('keydown',function(e){
-    if(!lb.classList.contains('on')) return;
-    if(e.key==='Escape') close();
+    if(!lb.classList.contains('on')){
+      if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('[data-full]')){ e.preventDefault(); show(shots.indexOf(e.target)); }
+      return;
+    }
+    if(e.key==='Tab'){                         // il fuoco resta nella finestra
+      var f=[].filter.call(lb.querySelectorAll('button'),function(x){return x.offsetParent!==null;});
+      var n=f.indexOf(document.activeElement)+(e.shiftKey?-1:1);
+      e.preventDefault(); f[(n+f.length)%f.length].focus();
+    }
+    else if(e.key==='Escape') close();
     else if(e.key==='ArrowLeft') show(cur-1);
     else if(e.key==='ArrowRight') show(cur+1);
   });

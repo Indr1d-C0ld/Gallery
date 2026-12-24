@@ -56,7 +56,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       db()->prepare("UPDATE images SET title=?, alt=?, folder=? WHERE id=?")
           ->execute([post_str('title'), post_str('alt'), norm_folder(post_str('folder')), $id]);
       if (array_key_exists('tags', $_POST)) image_set_tags((int) $id, parse_tags(post_str('tags')));
+      flash("Salvata: $short");
+      back($keep, '#img-' . rawurlencode($short));
     }
+    flash("Immagine non trovata: niente da salvare");
 
   } elseif ($act === 'delete') {                  // nel cestino, non definitivo
     if (hold_if_in_use([$short], ['act' => 'delete', 'short' => $short], 'Sposta comunque nel cestino')) back($keep);
@@ -67,8 +70,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $q = db()->prepare("SELECT filename,mime FROM images WHERE short=?");
     $q->execute([$short]);
     if ($r = $q->fetch()) {
-      make_thumb(upload_path($r['filename']), thumb_path($r['filename']), $r['mime']);
+      flash(make_thumb(upload_path($r['filename']), thumb_path($r['filename']), $r['mime'])
+        ? "Miniatura rigenerata: $short" : "Miniatura non rigenerata: $short (dettagli nel log degli errori)");
+      back($keep, '#img-' . rawurlencode($short));
     }
+    flash("Immagine non trovata");
 
   } elseif ($act === 'bulk') {
     $ids = post_list('ids');
@@ -178,7 +184,7 @@ $tgCode = $_SESSION['tg_code'] ?? null;
 unset($_SESSION['flash'], $_SESSION['hold'], $_SESSION['shared'], $_SESSION['tg_code']);
 if ($auto) $flash = trim($flash . " · Eliminate definitivamente: " . imgs($auto, 'rimasta', 'rimaste') . " nel cestino oltre " . TRASH_DAYS . " giorni", ' ·');
 
-$q    = substr(preg_replace('~\s+~', ' ', trim(get_str('q'))), 0, 80);
+$q    = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub(get_str('q'), 'UTF-8'))), 0, 80);
 $tag  = norm_tag(get_str('tag'));
 $uso  = $stats['ok'] && in_array(get_str('uso'), ['in', 'mai'], true) ? get_str('uso') : '';
 $page = get_int('p', 1, 1, 100000);
@@ -251,7 +257,8 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
     <?php if ($view): ?><input type="hidden" name="v" value="<?= htmlspecialchars($view) ?>"><?php endif; ?>
     <?php if ($uso): ?><input type="hidden" name="uso" value="<?= h($uso) ?>"><?php endif; ?>
     <input type="search" name="q" value="<?= htmlspecialchars($q) ?>"
-           placeholder="folder:Viaggi title:mare tag:forum id:abc123" style="min-width:300px">
+           aria-label="Cerca nelle immagini"
+           placeholder="folder:Viaggi title:mare tag:forum id:abc123">
     <button type="submit">Cerca</button>
     <?php if ($q !== '' || $tag !== ''): ?><a class="btn ghost" href="<?= view_url(['v' => $view, 'uso' => $uso]) ?>">Reset</a><?php endif; ?>
   </form>
@@ -261,7 +268,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
   <?= theme_toggle() ?>
 </div>
 
-<?php if ($flash !== ''): ?><div class="flash"><?= htmlspecialchars($flash) ?></div><?php endif; ?>
+<?php if ($flash !== ''): ?><div class="flash toast" role="status"><?= htmlspecialchars($flash) ?></div><?php endif; ?>
 
 <?php if ($hold): /* azione fermata: immagini ancora in uso */ ?>
 <div class="warnbox" role="alert">
@@ -355,7 +362,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
   $note  = $inUse[$r['short']] ?? null;
   $priv  = !empty($r['private']);
 ?>
-<tr>
+<tr id="img-<?= $sh ?>">
   <td><input type="checkbox" name="ids[]" value="<?= $sh ?>" form="bulk" data-bulk-item aria-label="Seleziona <?= $sh ?>"<?= $note ? ' data-in-use="' . h($note) . '"' : '' ?>></td>
   <td><a href="<?= htmlspecialchars($full) ?>" target="_blank" rel="noopener"><img src="<?= htmlspecialchars($tb) ?>" alt=""></a><br>
       <span style="color:var(--muted)"><?= $dim ?> · <?= (int)round(($r['size'] ?? 0)/1024) ?> KB</span></td>
@@ -370,10 +377,10 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
       <?= csrf_field() ?>
       <input type="hidden" name="act" value="meta">
       <input type="hidden" name="short" value="<?= $sh ?>">
-      <input type="text" name="folder" value="<?= htmlspecialchars($r['folder']) ?>" placeholder="album" list="albums">
-      <input type="text" name="title"  value="<?= htmlspecialchars($r['title'] ?? '') ?>" placeholder="titolo">
-      <input type="text" name="alt"    value="<?= htmlspecialchars($r['alt'] ?? '') ?>" placeholder="alt">
-      <input type="text" name="tags"   value="<?= htmlspecialchars(implode(', ', $r['tags'])) ?>" placeholder="etichette, separate da virgole">
+      <input type="text" name="folder" value="<?= htmlspecialchars($r['folder']) ?>" placeholder="album" aria-label="Album di <?= $sh ?>" list="albums">
+      <input type="text" name="title"  value="<?= htmlspecialchars($r['title'] ?? '') ?>" placeholder="titolo" aria-label="Titolo di <?= $sh ?>">
+      <input type="text" name="alt"    value="<?= htmlspecialchars($r['alt'] ?? '') ?>" placeholder="alt" aria-label="Testo alternativo di <?= $sh ?>">
+      <input type="text" name="tags"   value="<?= htmlspecialchars(implode(', ', $r['tags'])) ?>" placeholder="etichette, separate da virgole" aria-label="Etichette di <?= $sh ?>">
       <button type="submit">Salva</button>
     </form>
   </td>
@@ -474,7 +481,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
   $thumbB = 0; $derivB = 0; $derivN = 0;
   foreach (glob($THUMBS . '/*') ?: [] as $f) {
     if (!is_file($f)) continue;
-    if (preg_match('~\.w\d+\.webp$~', $f)) { $derivB += filesize($f); $derivN++; } else $thumbB += filesize($f);
+    if (preg_match('~\.w\d+\.webp$~', $f)) { if ($z = filesize($f)) { $derivB += $z; $derivN++; } } else $thumbB += filesize($f);
   }
   $months = [];
   foreach (db()->query("SELECT created_at, size FROM images") as $r) {
@@ -492,7 +499,8 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
   $bySrc  = $stats['ok'] ? usage_by_src(USAGE_DAYS) : [];
   $daily  = $stats['ok'] ? usage_daily(USAGE_DAYS) : [];
   $srcs   = $stats['ok'] ? usage_sources(USAGE_DAYS, 15) : [];
-  $top    = $use30;
+  $top    = $stats['ok'] ? usage_by_image(USAGE_DAYS, USAGE_SRC, 1) : [];   // solo le servite
+  $lost   = $stats['ok'] ? array_sum(array_intersect_key(usage_by_src(USAGE_DAYS, 0), array_flip(USAGE_SRC))) : 0;
   uasort($top, fn($a, $b) => $b['n'] <=> $a['n']);
   $top    = array_slice($top, 0, 10, true);
   $missing = $stats['ok'] ? usage_by_image(USAGE_DAYS, USAGE_SRC, 0) : [];
@@ -516,7 +524,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
       <div class="kpi"><b><?= mb($thumbB + $derivB) ?></b><span>miniature (<?= mb($thumbB) ?>) e <?= $derivN ?> versioni ridotte (<?= mb($derivB) ?>)</span></div>
       <div class="kpi"><b><?= (int) $tr['n'] ?></b><span>nel cestino<?= $tr['n'] ? ' · ' . mb((int) $tr['b']) : '' ?></span></div>
       <?php if ($stats['ok']): ?>
-      <div class="kpi"><b><?= $useTot ?></b><span>viste da pagine, app e servizi negli ultimi <?= USAGE_DAYS ?> giorni</span></div>
+      <div class="kpi"><b><?= $useTot ?></b><span>viste da pagine, app e servizi negli ultimi <?= USAGE_DAYS ?> giorni<?php if ($lost): ?> · <a href="#mancanti"><?= $lost ?> richieste a immagini mancanti</a>, a parte<?php endif; ?></span></div>
       <?php $visible = db()->query("SELECT short FROM images WHERE deleted_at IS NULL")->fetchAll(PDO::FETCH_COLUMN); ?>
       <div class="kpi"><b><?= count(array_intersect($visible, array_map('strval', array_keys($use30)))) ?></b>
         <span><a href="<?= view_url(['uso' => 'in']) ?>">immagini in uso</a> ·
@@ -525,7 +533,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
     </div>
     <?php if ($stats['ok']): ?>
     <p class="note">Statistiche dai log di Apache, aggiornate il <?= h(date('d/m/Y \a\l\l\e H:i', (int) $stats['updated'])) ?>, dati dal <?= h($since) ?>.
-      Ogni richiesta di un'immagine (originale, ridotta o miniatura) conta una vista; non si conservano indirizzi IP.
+      Ogni immagine servita (originale, ridotta o miniatura) conta una vista; non si conservano indirizzi IP.
       «In uso» esclude le richieste della galleria stessa, le tue da autenticato e i bot.</p>
     <?php endif; ?>
   </section>
@@ -585,7 +593,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
   </section>
 
   <?php if ($missing): ?>
-  <section class="card wide">
+  <section class="card wide" id="mancanti">
     <h2>Richieste a immagini che non ci sono più</h2>
     <p class="note">Negli ultimi <?= USAGE_DAYS ?> giorni qualcuno ha chiesto queste immagini e ha ricevuto un 404: sono ancora incollate da qualche parte.</p>
     <table class="dt">
@@ -865,14 +873,6 @@ document.addEventListener('DOMContentLoaded', function () {
     if (!msg) return;
     if (!confirm(msg)) { e.preventDefault(); return; }
     if (f.elements.in_use_ok) f.elements.in_use_ok.value = '1';   // l'avviso e' stato letto e confermato
-  });
-
-  // pulsanti "copia" (link a scadenza, codice del bot)
-  document.addEventListener('click', function (e) {
-    var b = e.target.closest('[data-copy]');
-    if (!b || !window.gallerySnip) return;
-    gallerySnip.copy(b.getAttribute('data-copy')).then(function () { b.textContent = 'copiato ✓'; },
-                                                          function () { b.textContent = 'copia a mano'; });
   });
 
   // selezione multipla

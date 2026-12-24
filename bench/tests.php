@@ -24,6 +24,7 @@ require $WWW . '/_migrations.php';          // solo definizioni di funzioni
 $EXPECT = range(1, schema_latest());        // versioni attese dopo la migrazione
 require $WWW . '/_images.php';              // per le prove unitarie: definizioni, nessun accesso al DB
 require $WWW . '/_stats.php';               // idem: lettura dei log e classificazione
+require_once $WWW . '/_archive.php';        // idem: nomi di album, termini di ricerca
 @mkdir($TMP, 0700, true);
 // stesso fuso dell'app (config.php): i giorni dei log finti devono coincidere con i suoi
 if (get_cfg_var('date.timezone') === false && ($__tz = @readlink('/etc/localtime')) && preg_match('~zoneinfo/(.+)$~', $__tz, $__m)) {
@@ -174,6 +175,15 @@ function make_img(string $name, int $w, int $h, string $fmt): string {
   match ($fmt) { 'jpg' => imagejpeg($im, $p, 90), 'png' => imagepng($im, $p), 'gif' => imagegif($im, $p), 'webp' => imagewebp($im, $p, 85) };
   imagedestroy($im);
   return $p;
+}
+
+/* Impronta dei soli pixel, per confrontare file con metadati diversi */
+function gd_pixels(string $bin): ?string {
+  $im = @imagecreatefromstring($bin);
+  if (!$im) return null;
+  imagesavealpha($im, true);
+  ob_start(); imagepng($im);
+  return sha1(ob_get_clean());
 }
 
 function upload(string $file, string $mime, array $extra = []): array {
@@ -334,12 +344,14 @@ group('Upload e pipeline delle miniature', function () use (&$live_shorts, &$fir
     $row = row($short);
     check("  riga DB corretta ($label)", $row && $row['mime'] === $mime && (int)$row['width'] === $w && (int)$row['height'] === $h && $row['folder'] === 'Banco');
     $orig = "$WWW/uploads/{$row['filename']}";
-    check("  originale salvato byte per byte ($label)", is_file($orig) && sha1_file($orig) === sha1_file($f));
+    // il JPEG di GD porta un commento, che la pulizia toglie: li' contano i pixel
+    check("  originale salvato senza perdite ($label)", is_file($orig) && ($mime === 'image/jpeg'
+      ? gd_pixels((string) file_get_contents($orig)) === gd_pixels((string) file_get_contents($f)) : sha1_file($orig) === sha1_file($f)));
     $tp = "$WWW/thumbs/{$row['filename']}";
     $gi = @getimagesize($tp);
     check("  miniatura {$exp[0]}×{$exp[1]} ($label)", $gi && [$gi[0], $gi[1]] === $exp, $gi ? "{$gi[0]}×{$gi[1]}" : 'assente');
     $t = req('GET', "/gallery/t/$short");
-    check("  /t/ risponde 200 $mime ($label)", $t['code'] === 200 && ($t['h']['content-type'] ?? '') === $mime);
+    check("  /t/ risponde 200 in WebP ($label)", $t['code'] === 200 && ($t['h']['content-type'] ?? '') === 'image/webp');
     $uploaded[$short] = $row + ['exp' => $exp, 'label' => $label];
   }
   check('nessun file temporaneo rimasto in thumbs/', !glob("$WWW/thumbs/*.tmp-*"));
@@ -570,8 +582,8 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
   $ex = @exif_read_data($stored($gid), null, true);
   check('  originale salvato senza posizione (EXIF e XMP)', !has_location($stored($gid), 'image/jpeg') && empty($ex['GPS']['GPSLatitude'])
     && !preg_match('~gps(latitude|longitude)~i', $out), json_encode($ex['GPS'] ?? null));
-  check('  orientamento e resto del file intatti (stessa lunghezza, dati compressi identici)',
-    ($ex['IFD0']['Orientation'] ?? 0) === 6 && strlen($out) === strlen($src)
+  check('  orientamento conservato, dati compressi identici',
+    ($ex['IFD0']['Orientation'] ?? 0) === 6
     && substr($out, strpos($out, "\xFF\xDA")) === substr($src, strpos($src, "\xFF\xDA")));
   check('  impronta del DB = file salvato (non quello inviato)', row($gid)['sha256'] === hash('sha256', $out));
   check('  misure registrate come le mostra il browser: 800×1600', (int) row($gid)['width'] === 800 && (int) row($gid)['height'] === 1600);
@@ -590,7 +602,7 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
   file_put_contents("$TMP/gps.png", $png);
   [$r, $jp] = upload_json("$TMP/gps.png", 'image/png', ['folder' => 'Banco']);
   $sp = (string) @file_get_contents($stored($jp['id'] ?? ''));
-  $px = function (string $bin) { $im = @imagecreatefromstring($bin); if (!$im) return null; imagesavealpha($im, true); ob_start(); imagepng($im); return sha1(ob_get_clean()); };
+  $px = 'gd_pixels';
   check('PNG con GPS: posizione tolta, CRC validi, pixel identici', ($jp['location_removed'] ?? null) === true
     && !has_location($stored($jp['id']), 'image/png') && fx_png_crc_ok($sp) && $px($sp) !== null && $px($sp) === $px($png));
 
@@ -598,20 +610,64 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
   file_put_contents("$TMP/gps.webp", fx_webp(800, 500, true, true));
   [$r, $jw] = upload_json("$TMP/gps.webp", 'image/webp', ['folder' => 'Banco']);
   $sw = (string) @file_get_contents($stored($jw['id'] ?? ''));
-  check('WebP con GPS: posizione tolta sul posto, immagine valida', ($jw['location_removed'] ?? null) === true
-    && !has_location($stored($jw['id']), 'image/webp') && strlen($sw) === filesize("$TMP/gps.webp") && @imagecreatefromstring($sw));
+  check('WebP con GPS: posizione tolta, immagine valida', ($jw['location_removed'] ?? null) === true
+    && !has_location($stored($jw['id']), 'image/webp') && $px($sw) === $px((string) file_get_contents("$TMP/gps.webp")) && @imagecreatefromstring($sw));
 
-  // e) posizione in una forma sconosciuta (commento JPEG): ultima risorsa, immagine risalvata
+  // e) posizione in una forma sconosciuta (commento JPEG): il commento se ne va, i pixel no
   file_put_contents("$TMP/commento.jpg", fx_jpeg(600, 300, 0, false, false, 'nota exif:GPSLatitude="37,24N"'));
   [$r, $jc] = upload_json("$TMP/commento.jpg", 'image/jpeg', ['folder' => 'Banco']);
-  check('posizione in forma sconosciuta: immagine risalvata senza metadati', ($jc['location_removed'] ?? null) === true
+  check('posizione in un commento: tolta', ($jc['location_removed'] ?? null) === true
     && !has_location($stored($jc['id'] ?? ''), 'image/jpeg') && @imagecreatefromstring((string) file_get_contents($stored($jc['id']))));
 
   // f) file senza posizione: non si tocca nulla
   file_put_contents("$TMP/pulita.jpg", fx_jpeg(500, 300, 0, false, false));
   [$r, $jn] = upload_json("$TMP/pulita.jpg", 'image/jpeg', ['folder' => 'Banco']);
-  check('immagine senza posizione: salvata identica, location_removed=false', ($jn['location_removed'] ?? null) === false
-    && sha1_file($stored($jn['id'] ?? '')) === sha1_file("$TMP/pulita.jpg"));
+  check('immagine senza posizione: stessi pixel, location_removed=false', ($jn['location_removed'] ?? null) === false
+    && $px((string) file_get_contents($stored($jn['id'] ?? ''))) === $px((string) file_get_contents("$TMP/pulita.jpg")));
+
+  // f2) quello che i telefoni nascondono: code, IPTC, autore, animazioni
+  $scan = fn(string $b) => substr($b, strpos($b, "\xFF\xDA"), strpos($b, "\xFF\xD9", strpos($b, "\xFF\xDA")) - strpos($b, "\xFF\xDA"));
+  $base = fn(int $h) => fx_jpeg(620, $h, 0, false, false);
+  $seg = fn($m, $data) => "\xFF" . chr($m) . pack('n', strlen($data) + 2) . $data;
+  $iptc = "Photoshop 3.0\0" . "8BIM\x04\x04\0\0" . pack('N', 11) . "\x1C\x02\x5A\0\x06Milano\0";
+  $xmpc = "http://ns.adobe.com/xap/1.0/\0<x photoshop:City=\"Milano\"/>";
+  $icc = "ICC_PROFILE\0\x01\x01" . str_repeat('p', 40);
+  $cases = [
+    'foto in movimento (video in coda con le coordinate)' => [$base(301) . pack('N', 16) . 'ftypmp42' . "\0\0\0\0\xA9xyz\0\x12\x15\xC7+45.4642+009.1900/", true, '+45.4642'],
+    'seconda immagine in coda con GPS'  => [$base(302) . fx_jpeg(200, 100, 1, true, false), true, "Exif"],
+    'IPTC con la citta\''               => [substr_replace($base(303), $seg(0xED, $iptc), 2, 0), true, 'Milano'],
+    'XMP con la citta\''                => [substr_replace($base(304), $seg(0xE1, $xmpc), 2, 0), true, 'Milano'],
+    'commento con il nome dell\'autore' => [substr_replace($base(305), $seg(0xFE, 'Mario Rossi SN-123'), 2, 0), false, 'Mario Rossi'],
+  ];
+  foreach ($cases as $name => [$bin, $isLoc, $secret]) {
+    file_put_contents("$TMP/nascosto.jpg", $bin);
+    [$r, $jx] = upload_json("$TMP/nascosto.jpg", 'image/jpeg', ['folder' => 'Banco']);
+    $o = (string) @file_get_contents($stored($jx['id'] ?? ''));
+    check("$name: tolta, pixel compressi identici", ($jx['location_removed'] ?? null) === $isLoc && ($jx['metadata_removed'] ?? null) === true
+      && !str_contains($o, $secret) && $scan($o) === $scan($bin) && @imagecreatefromstring($o), $r['body']);
+  }
+  $j = jpeg_clean(substr_replace($base(306), $seg(0xE2, $icc), 2, 0));
+  check('profilo colore conservato, pulizia ripetibile', str_contains((string) $j, $icc) && jpeg_clean((string) $j) === $j);
+  $im = fx_gd(300, 200); imageinterlace($im, true); ob_start(); imagejpeg($im, null, 85); $prog = ob_get_clean();
+  check('JPEG progressivo (piu\' scansioni): pixel identici', $px((string) jpeg_clean($prog . 'coda')) === $px($prog) && !str_contains((string) jpeg_clean($prog . 'coda'), 'coda'));
+  $wx = 'VP8X' . pack('V', 10) . "\x0C\0\0\0" . substr(pack('V', 799), 0, 3) . substr(pack('V', 499), 0, 3);
+  $w0 = substr_replace(fx_webp(800, 500, true, true), $wx, 12, 0); $w0 = substr_replace($w0, pack('V', strlen($w0) - 8), 4, 4);
+  $w1 = (string) webp_clean($w0);
+  check('WebP esteso: EXIF e XMP via, indicatori azzerati', !str_contains($w1, 'EXIF') && !str_contains($w1, 'XMP ') && (ord($w1[20]) & 0x0C) === 0 && $px($w1) !== null);
+  ob_start(); imagegif(fx_gd(60, 40)); $g0 = ob_get_clean();
+  $loop = "\x21\xFF\x0BNETSCAPE2.0\x03\x01\0\0\0"; $note = "\x21\xFE\x05Mario\0";
+  $hd = 13 + (3 << ((ord($g0[10]) & 7) + 1));
+  $g1 = (string) gif_clean(substr($g0, 0, $hd) . $loop . $note . substr($g0, $hd) . 'coda');
+  check('GIF: animazione conservata, commento e coda via', $g1 === substr($g0, 0, $hd) . $loop . substr($g0, $hd));
+  check('file malformati: nessun errore, null', jpeg_clean("\xFF\xD8\xFF\xE1\xFF") === null && png_clean("\x89PNG\r\n\x1a\n1234") === null
+    && webp_clean('RIFF1234WEBPVP8 ') === null && gif_clean('GIF89a' . str_repeat("\x21", 20)) === null);
+  $bad = [];
+  foreach ($live_shorts as $s) {
+    $rw = row($s); $b0 = (string) file_get_contents($stored($s));
+    $c = match ($rw['mime']) { 'image/jpeg' => jpeg_clean($b0), 'image/png' => png_clean($b0), 'image/webp' => webp_clean($b0), default => gif_clean($b0) };
+    if ($c === null || $px($c) !== $px($b0)) $bad[] = $s;
+  }
+  check('archivio: la pulizia lascia identici i pixel di ogni immagine vera', !$bad, implode(',', $bad));
 
   // g) versioni ridotte su richiesta
   $big = null; $alpha = null; $gif = null; $mid = null;
@@ -643,12 +699,22 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
   check('GIF: sempre l\'originale (GD perderebbe l\'animazione)', ($d['h']['content-type'] ?? '') === 'image/gif');
   check('immagine piu\' stretta della larghezza chiesta (500 px, ?w=640): l\'originale',
     req('GET', "/gallery/i/$mid?w=640")['body'] === file_get_contents("$WWW/uploads/" . row($mid)['filename']));
-  $im = @imagecreatefromstring(req('GET', "/gallery/i/$mid?w=480")['body']);
-  check('  ma 480 su 500 px si', $im && imagesx($im) === 480);
+  // tinta unita: la versione a 480 px pesa piu' dell'originale, quindi si serve l'originale
+  $mfn = row($mid)['filename'];
+  $d = req('GET', "/gallery/i/$mid?w=480");
+  check('  480 su 500 px: mai piu\' pesante dell\'originale', $d['code'] === 200 && strlen($d['body']) <= filesize("$WWW/uploads/$mfn"));
+  check('  se la ridotta non conviene resta il segno (file vuoto) e si serve l\'originale',
+    filesize("$WWW/thumbs/$mfn.w480.webp") === 0 && $d['body'] === file_get_contents("$WWW/uploads/$mfn"));
+  $im = fx_gd(500, 500); mt_srand(7);
+  for ($i = 0; $i < 60000; $i++) imagesetpixel($im, mt_rand(0, 499), mt_rand(0, 499), mt_rand(0, 0xFFFFFF));
+  imagejpeg($im, "$TMP/rumore.jpg", 95);
+  [, $jr] = upload_json("$TMP/rumore.jpg", 'image/jpeg', ['folder' => 'Banco']);
+  $im = @imagecreatefromstring(req('GET', "/gallery/i/{$jr['id']}?w=480")['body']);
+  check('  immagine ricca di dettaglio: 480 px davvero', $im && imagesx($im) === 480);
   $im = @imagecreatefromstring(req('GET', "/gallery/i/$alpha?w=480")['body']);
   check('PNG trasparente -> WebP con trasparenza', $im && ((imagecolorat($im, 400, 300) >> 24) & 0x7F) > 0);
   $t = req('GET', "/gallery/t/$big?w=640");
-  check('/t/ ignora ?w: resta la miniatura', ($t['h']['content-type'] ?? '') === 'image/jpeg' && max(getimagesizefromstring($t['body'])[0], getimagesizefromstring($t['body'])[1]) <= 320);
+  check('/t/ ignora ?w: resta la miniatura, in WebP', ($t['h']['content-type'] ?? '') === 'image/webp' && max(getimagesizefromstring($t['body'])[0], getimagesizefromstring($t['body'])[1]) <= 320);
   check('nessun file temporaneo in thumbs/', !glob("$WWW/thumbs/*.tmp-*") && !glob("$WWW/thumbs/*.clean*"));
 
   // h) cache: immutabile solo cio' che non puo' cambiare o porta una versione
@@ -697,19 +763,23 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
   check('  lock presente, nessun file temporaneo', is_file("$WWW/thumbs/.gd.lock") && !glob("$WWW/thumbs/*.tmp-*"));
 
   // l) l'archivio copiato: ogni immagine a ?w=640
-  $bad = []; $made = 0;
+  $bad = []; $made = 0; $kept = 0;
   foreach (db_bench()->query("SELECT short, mime, width FROM images WHERE short IN ('" . implode("','", $live_shorts) . "')") as $row) {
     $d = req('GET', "/gallery/i/{$row['short']}?w=640");
     $ct = $d['h']['content-type'] ?? '';
     $wantDerived = (int) $row['width'] > 640 && $row['mime'] !== 'image/gif';
     if ($wantDerived) {
       $gi = @getimagesizefromstring($d['body']);
-      if ($ct !== 'image/webp' || !$gi || $gi[0] !== 640) $bad[] = $row['short']; else $made++;
+      $fnl = row($row['short'])['filename']; $size0 = filesize("$WWW/uploads/$fnl");
+      if (@filesize("$WWW/thumbs/$fnl.w640.webp") === 0) {            // pesava di piu': originale
+        $kept++;
+        if ($ct !== $row['mime'] || strlen($d['body']) !== $size0 || str_contains($d['h']['cache-control'] ?? '', 'immutable')) $bad[] = $row['short'];
+      } elseif ($ct !== 'image/webp' || !$gi || $gi[0] !== 640 || strlen($d['body']) >= $size0) $bad[] = $row['short']; else $made++;
     } elseif ($ct !== $row['mime']) {
       $bad[] = $row['short'];
     }
   }
-  check("archivio: ogni immagine a ?w=640 giusta ($made ridotte, le altre originali)", !$bad, implode(',', array_slice($bad, 0, 5)));
+  check("archivio: ogni immagine a ?w=640 giusta e mai piu' pesante dell'originale ($made ridotte, $kept lasciate originali)", !$bad, implode(',', array_slice($bad, 0, 5)));
 
   // m) regen_thumbs --all toglie le versioni ridotte (si rifanno su richiesta)
   $n = count(glob("$WWW/thumbs/*.w*.webp"));
@@ -1060,11 +1130,17 @@ group('Statistiche d\'uso: job notturno, cruscotto, avviso prima di eliminare', 
   check('  svuota il cestino senza conferma: resta, con l\'avviso', row($D) !== null && str_contains($adm('v=cestino'), 'Svuota comunque il cestino'));
 
   // --- cruscotto
+  check('viste: solo le immagini servite; le 404 a parte', !array_sum(usage_by_src(USAGE_DAYS, 0)) || usage_by_src(USAGE_DAYS)['pagina'] === (int) $sq("SELECT SUM(n) FROM hits WHERE src='pagina' AND ok=1 AND day>=?", [stats_day_ago(USAGE_DAYS)]));
   $r = req('GET', '/gallery/admin/index.php?v=cruscotto', ['auth' => true]);
   $b = $r['body'];
   check('cruscotto: 200, le sezioni ci sono', $r['code'] === 200 && str_contains($b, 'Più viste') && str_contains($b, 'Viste al giorno')
     && str_contains($b, 'Da dove arrivano') && str_contains($b, 'Spazio per album') && str_contains($b, 'Caricamenti nel tempo'));
   check('  la più vista con le sue 25 viste', (bool) preg_match('~<code>' . preg_quote($A, '~') . '</code>.*?<td class="num">25</td>~s', $b));
+  $lost = (int) $sq("SELECT SUM(n) FROM hits WHERE ok=0 AND src IN ('" . implode("','", USAGE_SRC) . "') AND day>=?", [stats_day_ago(USAGE_DAYS)]);
+  $rowOf = fn(string $c, string $part) => preg_match('~<code>' . preg_quote($c, '~') . '</code>.*?<td class="num">(\d+)</td>~s', $part, $m) ? (int) $m[1] : null;
+  $topPart = (string) strstr(strstr($b, 'Più viste'), 'Viste al giorno', true); $lostPart = (string) strstr($b, 'id="mancanti"');
+  check('  viste servite e richieste andate a vuoto della stessa immagine: separate (2 e 3)', $rowOf($B, $topPart) === 2 && $rowOf($B, $lostPart) === 3
+    && str_contains($b, ">$lost richieste a immagini mancanti"), json_encode([$rowOf($B, $topPart), $rowOf($B, $lostPart), $lost]));
   check('  provenienze: il forum con collegamento (senza referrer), Telegram',
     str_contains($b, 'href="https://forum.example.org/viewtopic.php?f=2&amp;t=12" target="_blank" rel="noopener noreferrer"') && str_contains($b, '>Telegram<'));
   check('  richieste a immagini che non ci sono più: eliminata e nel cestino', str_contains($b, 'Richieste a immagini che non ci sono più')
@@ -1487,6 +1563,48 @@ group('Migrazioni su database diversi', function () use (&$live_shorts, &$first,
 
   use_db($C['db']);
   check('banco riportato sulla copia del DB reale', req('GET', "/gallery/i/$first")['code'] === 200);
+});
+
+/* ======================================================================= */
+group('Nomi accentati, ricerca, conferme, griglia', function () use ($C, $WWW, $TMP) {
+  $ids = [];
+  foreach (['Città d\'arte' => 'Tramonto sul mare', 'Übung' => 'alba', '写真' => 'perché no'] as $f => $t) {
+    file_put_contents("$TMP/acc.jpg", fx_jpeg(1500 + count($ids), 500, 0, false, false));
+    [, $j] = upload_json("$TMP/acc.jpg", 'image/jpeg', ['folder' => $f, 'title' => $t]);
+    check("album «{$f}»: nome intatto", ($j['folder'] ?? '') === $f, json_encode($j));
+    $ids[] = $j['id'] ?? '';
+  }
+  check('album: tag HTML e barre via, 64 caratteri senza spezzarli', norm_folder('<b>a/b</b>') === 'babb' && norm_folder(str_repeat('è', 80)) === str_repeat('è', 64) && norm_folder("\xFF\xFE") === '');
+  check('  la pagina dell\'album si apre', page_ids('/gallery/?f=' . rawurlencode('Città d\'arte')) === [$ids[0]]);
+  admin_post(['act' => 'bulk', 'op' => 'tag', 'value' => 'vacanza al sole'] + ids_fields([$ids[1]]));
+  $has = fn(string $q, int $i) => in_array($ids[$i], page_ids('/gallery/?q=' . rawurlencode($q)), true);
+  foreach (['tram' => 0, 'citta' => 0, 'title:"tramonto sul"' => 0, 'mare tram' => 0, 'folder:Citt' => 0, 'vacan' => 1, 'sole' => 1, 'tag:"vacanza al sole"' => 1, 'perche' => 2] as $q => $i)
+    check("ricerca «{$q}»: trovata", $has($q, $i));
+  check('ricerca «alba tram»: nessuna (servono tutte le parole)', !$has('alba tram', 0) && !$has('alba tram', 1));
+  $bad = [];
+  foreach (['"', '*', '%', '(', 'folder:"', 'title:', 'AND', 'NEAR(', "a\"b", '_'] as $q) {
+    $r = req('GET', '/gallery/?q=' . rawurlencode($q), ['auth' => true]);
+    if ($r['code'] !== 200 || ($q === '%' && snips($r['body']))) $bad[] = $q;
+  }
+  check('ricerche strane: 200, e la punteggiatura da sola non trova tutto', !$bad, implode(' ', $bad));
+  // senza FTS5
+  $w = db_bench(); $w->exec('BEGIN');
+  $GLOBALS['DB_PATH'] = $C['db'];
+  [$sql, $a] = search_term('', '100%', false);
+  $q = $w->prepare("SELECT COUNT(*) FROM images i WHERE $sql"); $q->execute($a);
+  check('senza FTS5: «%» cercato alla lettera', (int) $q->fetchColumn() === 0);
+  [$sql, $a] = search_term('title', 'ramon', false);
+  $q = $w->prepare("SELECT COUNT(*) FROM images i WHERE $sql"); $q->execute($a);
+  check('  e il campo indicato rispettato', (int) $q->fetchColumn() >= 1);
+  $w->exec('ROLLBACK'); $w = null;
+
+  $r = admin_post(['act' => 'meta', 'short' => $ids[0], 'title' => 'Tramonto', 'alt' => '', 'folder' => 'Città d\'arte']);
+  check('salva: torna alla riga, con la conferma', str_ends_with($r['h']['location'] ?? '', '#img-' . $ids[0]) && str_contains(browser_get('/gallery/admin/index.php')['body'], "Salvata: {$ids[0]}"));
+  admin_post(['act' => 'retthumb', 'short' => $ids[0]]);
+  check('rigenera miniatura: conferma', str_contains(browser_get('/gallery/admin/index.php')['body'], "Miniatura rigenerata: {$ids[0]}"));
+  $b = browser_get('/gallery/?q=' . rawurlencode("id:{$ids[0]}"))['body'];
+  check('griglia: srcset, sizes in proporzione (3:1 -> 870px), immagine raggiungibile da tastiera, «1 fotogramma»',
+    str_contains($b, '&amp;w=960 960w') && str_contains($b, 'sizes="870px"') && str_contains($b, 'tabindex="0" role="button"') && str_contains($b, '>1 fotogramma '));
 });
 
 /* ======================================================================= */

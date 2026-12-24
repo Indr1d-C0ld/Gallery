@@ -7,13 +7,13 @@
  * "uploaded files" e move_uploaded_file() le rifiuterebbe.
  *
  * ingest_image($path, $opt) controlla, ripulisce e salva il file:
- *   tipo (finfo) -> pixel prima di decodificare (bombe) -> posizione GPS
- *   tolta -> misure con orientamento -> doppioni (sha256) -> file, miniatura,
+ *   tipo (finfo) -> pixel prima di decodificare (bombe) -> posizione e
+ *   dati personali tolti -> misure con orientamento -> doppioni (sha256) -> file, miniatura,
  *   riga nel DB (e se la riga fallisce, via il file).
  * Opzioni: folder, title, alt, private (bool), uploaded (true = file di un
  * form, si sposta con move_uploaded_file).
  * Risultato: ['ok' => true, 'row' => riga, 'duplicate', 'restored',
- * 'location_removed'] oppure ['ok' => false, 'code' => HTTP, 'error' => testo].
+ * 'location_removed', 'metadata_removed'] oppure ['ok' => false, 'code' => HTTP, 'error' => testo].
  * ========================================================================= */
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/_images.php';
@@ -48,13 +48,15 @@ function ingest_image(string $path, array $opt = []): array {
       $gi[0], $gi[1], ($gi[0] * $gi[1]) / 1e6, $MAX_PIXELS / 1e6));
   }
 
-  /* 3c) Dati di posizione: via dal file temporaneo, prima che diventi
-   * pubblico. Si tolgono sul posto (stessi pixel); solo se la posizione e'
-   * in una forma sconosciuta l'immagine viene risalvata senza metadati, e se
-   * nemmeno questo basta il caricamento viene rifiutato. */
-  $loc = strip_location($path, $mime);
-  if ($loc < 0) return ingest_fail(422, "l'immagine contiene dati di posizione che non si riescono a togliere: caricamento rifiutato");
-  if ($loc === 2) $gi = @getimagesize($path) ?: $gi;   // risalvata: misure e orientamento nuovi
+  /* 3c) Pulizia: via posizione, autore, numeri di serie, commenti e tutto
+   * cio' che segue l'immagine, prima che il file diventi pubblico. I pixel
+   * restano identici; solo una posizione in una struttura sconosciuta fa
+   * risalvare l'immagine, e se nemmeno questo basta si rifiuta. */
+  $shaSent = hash_file('sha256', $path);
+  $clean = clean_image($path, $mime);
+  if (!$clean['ok']) return ingest_fail(422, "l'immagine contiene dati di posizione che non si riescono a togliere: caricamento rifiutato");
+  $gi = @getimagesize($path) ?: $gi;
+  $done = ['location_removed' => $clean['location'], 'metadata_removed' => $clean['metadata']];
 
   /* 3d) Misure come le mostra il browser: con orientamento EXIF da 5 a 8 la
    * foto e' salvata coricata, quindi larghezza e altezza vanno scambiate. */
@@ -65,8 +67,8 @@ function ingest_image(string $path, array $opt = []): array {
   /* 4) Album */
   $folder = norm_folder($opt['folder'] ?? '');
 
-  /* 4b) Doppioni: la stessa immagine, byte per byte (dopo aver tolto la
-   * posizione), e' gia' in archivio? Allora si restituisce quella; se e' nel
+  /* 4b) Doppioni: la stessa immagine, byte per byte (dopo la pulizia, o cosi'
+   * com'era arrivata), e' gia' in archivio? Allora si restituisce quella; se e' nel
    * cestino viene ripristinata con i suoi indirizzi di prima. Fra piu' righe
    * con lo stesso file (solo in un DB precedente alla v4) si preferisce una
    * visibile, poi quella nello stesso album, poi la piu' vecchia. Se il DB
@@ -74,8 +76,8 @@ function ingest_image(string $path, array $opt = []): array {
   $sha = hash_file('sha256', $path);
   $existing = null;
   try {
-    $q = db()->prepare("SELECT * FROM images WHERE sha256=? ORDER BY (deleted_at IS NULL) DESC, (COALESCE(folder,'')=?) DESC, id ASC");
-    $q->execute([$sha, $folder]);
+    $q = db()->prepare("SELECT * FROM images WHERE sha256 IN (?,?) ORDER BY (deleted_at IS NULL) DESC, (COALESCE(folder,'')=?) DESC, id ASC");
+    $q->execute([$sha, $shaSent, $folder]);
     foreach ($q->fetchAll() as $r) {
       if (is_file(upload_path($r['filename']))) { $existing = $r; break; }
     }
@@ -88,7 +90,7 @@ function ingest_image(string $path, array $opt = []): array {
       db()->prepare("UPDATE images SET deleted_at=NULL WHERE id=?")->execute([$existing['id']]);
       $existing['deleted_at'] = null;
     }
-    return ['ok' => true, 'row' => $existing, 'duplicate' => true, 'restored' => $restored, 'location_removed' => $loc > 0];
+    return ['ok' => true, 'row' => $existing, 'duplicate' => true, 'restored' => $restored] + $done;
   }
 
   /* 5) Identificativi */
@@ -138,5 +140,5 @@ function ingest_image(string $path, array $opt = []): array {
     return ingest_fail(500, "salvataggio non riuscito");
   }
   $row['deleted_at'] = null;
-  return ['ok' => true, 'row' => $row, 'duplicate' => false, 'restored' => false, 'location_removed' => $loc > 0];
+  return ['ok' => true, 'row' => $row, 'duplicate' => false, 'restored' => false] + $done;
 }

@@ -27,10 +27,12 @@ function upload_fail(int $code, string $msg): void {
 
 /* Esito positivo: immagine appena salvata oppure doppione gia' in archivio
  * (eventualmente ripescato dal cestino). */
-function upload_done(array $row, bool $duplicate, bool $location_removed = false, bool $restored = false): void {
+function upload_done(array $row, bool $duplicate, array $res): void {
   global $JSON, $BASE_URL;
+  $restored = $res['restored'];
   if ($JSON) {
-    $out = ['ok' => true, 'duplicate' => $duplicate, 'restored' => $restored, 'location_removed' => $location_removed,
+    $out = ['ok' => true, 'duplicate' => $duplicate, 'restored' => $restored, 'location_removed' => $res['location_removed'],
+            'metadata_removed' => $res['metadata_removed'],
             'private' => !empty($row['private'])] + snippet_data($row);
     if (defined('GALLERY_API_CALL')) {
       $out['delete'] = $BASE_URL . '/delete.php?c=' . $row['short'] . '&k=' . $row['delkey'];
@@ -76,4 +78,4 @@ $res = ingest_image((string) $f['tmp_name'], [
   'uploaded' => true,
 ]);
 if (!$res['ok']) upload_fail($res['code'], $res['error']);
-upload_done($res['row'], $res['duplicate'], $res['location_removed'], $res['restored']);
+upload_done($res['row'], $res['duplicate'], $res);

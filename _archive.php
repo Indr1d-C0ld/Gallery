@@ -33,11 +33,13 @@ function fts5_available(): bool {
 /* Nome di album (qui e non in config.php: fino alla Tranche 3 upload.php e il
  * pannello ne avevano una copia ciascuno, e durante il rilascio una vecchia
  * copia ancora in cache non deve scontrarsi con questa).
- * Nome di album: lettere, cifre, spazio, trattino, trattino basso; 64 al massimo. */
+ * Lettere (anche accentate) e cifre di qualunque lingua, spazio e _ - ' ’ . &;
+ * 64 caratteri al massimo. */
 function norm_folder($s): string {
-  $s = trim((string) ($s ?? ''));
-  $s = preg_replace('~[^a-zA-Z0-9 _-]~', '', $s);
-  return substr($s, 0, 64);
+  $s = (string) ($s ?? '');
+  if (class_exists('Normalizer')) $s = (string) (Normalizer::normalize($s) ?: $s);   // "e" + accento -> "è"
+  $s = preg_replace("~[^\p{L}\p{M}\p{N} _'’.&-]~u", '', $s) ?? '';
+  return trim(mb_substr(trim($s), 0, 64));
 }
 
 function in_list(array $values): string {
@@ -284,27 +286,45 @@ function trash_count(): int {
  * Ricerca (galleria e pannello)
  * ------------------------------------------------------------------------- */
 
-/* "tramonto folder:Viaggi tag:mare" -> [query FTS, etichette, testo libero].
- * id: cerca nel nome del file (short e' UNINDEXED nell'indice FTS). */
+/* 'tram folder:Viaggi title:"sul mare" tag:mare' -> [termini, etichette];
+ * ogni termine e' [colonna o '', testo]. id: cerca nel nome del file (short
+ * e' UNINDEXED nell'indice FTS). */
 function search_parse(string $q): array {
-  $fts = []; $tags = []; $plain = [];
-  foreach (explode(' ', $q) as $tok) {
-    if ($tok === '') continue;
-    if (preg_match('~^tag:(.+)$~i', $tok, $m)) {
-      $t = norm_tag(trim($m[1], "\"'"));
-      if ($t !== '') $tags[] = $t;
-      continue;
-    }
-    $plain[] = $tok;
-    if (preg_match('~^(folder|title|alt|file|id):(.+)$~i', $tok, $m)) {
-      $k = strtolower($m[1]);
-      $v = str_replace('"', '""', trim(trim($m[2]), "\"'"));
-      $fts[] = (($k === 'id' || $k === 'file') ? 'filename' : $k) . ':"' . $v . '"';
+  $terms = []; $tags = [];
+  preg_match_all('~(?:(folder|title|alt|file|id|tag):)?(?:"([^"]*)"|(\S+))~i', $q, $m, PREG_SET_ORDER);
+  foreach ($m as $t) {
+    $k = strtolower($t[1]);
+    $v = trim(($t[3] ?? '') !== '' ? trim($t[3], "\"'") : $t[2]);
+    if ($k === 'tag') {
+      if (($v = norm_tag($v)) !== '') $tags[] = $v;
     } else {
-      $fts[] = '"' . str_replace('"', '""', trim($tok, "\"'")) . '"';
+      $terms[] = [$k === 'id' || $k === 'file' ? 'filename' : $k, $v];
     }
   }
-  return [implode(' AND ', $fts), $tags, implode(' ', $plain)];
+  return [$terms, $tags];
+}
+
+function like_escape(string $s): string { return addcslashes($s, '\\%_'); }
+
+/* Condizione SQL per un termine. Le parole valgono anche a meta' ("tram"
+ * trova "tramonto"); un termine senza colonna cerca pure nelle etichette. */
+function search_term(string $col, string $v, bool $fts): array {
+  if (!preg_match('~[\p{L}\p{N}]~u', $v)) return ['0', []];            // solo punteggiatura: niente da trovare
+  $like = like_escape($v) . '%';
+  if ($fts) {
+    $sql = 'i.id IN (SELECT rowid FROM images_fts WHERE images_fts MATCH ?)';
+    $args = [($col !== '' ? "$col:" : '') . '"' . str_replace('"', '""', $v) . '"*'];
+  } else {
+    $cols = $col !== '' ? [$col] : ['short', 'title', 'alt', 'filename', 'folder'];
+    $sql = implode(' OR ', array_map(fn($c) => "COALESCE(i.$c,'') LIKE ? ESCAPE '\\'", $cols));
+    $args = array_fill(0, count($cols), '%' . $like);
+  }
+  if ($col === '') {
+    $sql .= " OR i.id IN (SELECT it.image_id FROM image_tags it JOIN tags t ON t.id = it.tag_id
+                          WHERE t.name LIKE ? ESCAPE '\\' OR t.name LIKE ? ESCAPE '\\')";
+    array_push($args, $like, '% ' . $like);
+  }
+  return ["($sql)", $args];
 }
 
 /* Opzioni: q (testo), folder (null = tutti gli album, '' = senza album),
@@ -313,23 +333,18 @@ function search_parse(string $q): array {
  * private (true = solo le private, false = solo le pubbliche).
  * Risultato: rows (con 'tags'), total, page (corretta), pages, fts. */
 function gallery_search(array $o): array {
-  $q     = substr(preg_replace('~\s+~', ' ', trim((string) ($o['q'] ?? ''))), 0, 120);
+  $q     = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub((string) ($o['q'] ?? ''), 'UTF-8'))), 0, 120);
   $per   = max(1, (int) ($o['per'] ?? 48));
   $page  = max(1, (int) ($o['page'] ?? 1));
   $trash = !empty($o['trash']);
-  [$fts, $tags, $plain] = search_parse($q);
+  [$terms, $tags] = search_parse($q);
   if (($o['tag'] ?? '') !== '') $tags[] = norm_tag((string) $o['tag']);
 
   $from = 'images i'; $where = []; $args = []; $order = $trash ? 'i.deleted_at DESC' : 'i.created_at DESC';
-  $useFts = false;
-  if ($fts !== '' && fts5_available()) {
-    $from = 'images_fts JOIN images i ON i.id = images_fts.rowid';
-    $where[] = 'images_fts MATCH ?'; $args[] = $fts;
-    $order = 'bm25(images_fts), ' . $order;
-    $useFts = true;
-  } elseif ($plain !== '') {
-    $where[] = "(i.short LIKE ? OR i.title LIKE ? OR i.alt LIKE ? OR i.filename LIKE ? OR COALESCE(i.folder,'') LIKE ?)";
-    array_push($args, ...array_fill(0, 5, "%$plain%"));
+  $useFts = $terms && fts5_available();
+  foreach ($terms as [$col, $v]) {
+    [$sql, $a] = search_term($col, $v, $useFts);
+    $where[] = $sql; array_push($args, ...$a);
   }
   $where[] = $trash ? 'i.deleted_at IS NOT NULL' : 'i.deleted_at IS NULL';
   if (array_key_exists('folder', $o) && $o['folder'] !== null) {

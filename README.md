@@ -16,15 +16,15 @@ raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
 | `index.php` | galleria: griglia "contact sheet", album (con panoramica e copertine), etichette, ricerca, lightbox, caricamento (più file, incolla, trascina) |
 | `admin/index.php` | pannello: foglio di lavoro con azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
 | `admin/tools.php` | configurazioni pronte con il token: ShareX (`.sxcu`) e script per Flameshot |
-| `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); posizione GPS tolta, doppioni riconosciuti |
+| `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); dati nascosti tolti, doppioni riconosciuti |
 | `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza |
 | `api/telegram.php` | webhook del bot Telegram: una foto mandata al bot torna indietro come link |
 | `i.php` | consegna immagine, miniatura (`/t/`), versioni ridotte (`?w=`) e link a scadenza (`/i/TOKEN`), con ETag/Cache-Control |
 | `view.php` | consegna dietro login, per le immagini private e quelle nel cestino |
 | `delete.php` | sposta nel cestino via chiave di cancellazione (capability, non richiede login) |
-| `_images.php` | pipeline unica delle immagini: miniature, versioni ridotte, orientamento EXIF, rimozione GPS, snippet |
+| `_images.php` | pipeline unica delle immagini: miniature, versioni ridotte, orientamento EXIF, pulizia dei dati nascosti, snippet |
 | `_archive.php` | album, etichette, cestino, ricerca (FTS5 o LIKE), immagini private, link a scadenza |
-| `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, posizione GPS, doppioni, salvataggio |
+| `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, pulizia dei dati nascosti, doppioni, salvataggio |
 | `_api.php` / `_telegram.php` | autenticazione e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
@@ -33,6 +33,48 @@ raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
 | `migrate.php` | stato delle migrazioni (`--status`) e applicazione da riga di comando |
 | `bench/` | banco di prova isolato (`run.sh`, `--serve` per il browser) e controllo dell'installazione (`live_check.sh`) |
 | `apply_root_tasks.sh` | installa la conf Apache, genera l'API token, lancia `migrate.php`, verifica |
+
+## Come tratta le immagini
+
+**Dati nascosti.** Di ogni immagine caricata si tengono solo i pixel, il
+profilo colore, l'orientamento e l'animazione. Tutto il resto viene tolto:
+posizione GPS, autore, modello e numero di serie della fotocamera, IPTC, XMP,
+commenti, miniature incorporate e ciò che segue la fine dell'immagine, come il
+video delle «foto in movimento» o la mappa HDR (la foto resta, in versione
+normale). La pulizia non ricomprime: i dati compressi restano identici. Solo un
+file con una struttura che il programma non riconosce viene risalvato. La
+risposta dell'upload lo dice: `location_removed` e `metadata_removed`.
+
+**Miniature e versioni ridotte.** Sono in WebP. Le pagine offrono al browser più
+larghezze (`srcset`), così la griglia è nitida anche sugli schermi densi. Se una
+versione ridotta pesasse quanto l'originale o di più, si serve l'originale: in
+`thumbs/` resta un file vuoto come segno. Le GIF non vengono mai ridotte.
+
+**Album.** I nomi accettano lettere accentate e di qualunque alfabeto, cifre,
+spazi e `_ - ' ’ . &`, fino a 64 caratteri.
+
+**Ricerca.** Tutte le parole devono esserci, ma basta l'inizio di ognuna:
+
+| Ricerca | Trova |
+|---|---|
+| `tram` | «Tramonto», in titolo, testo alternativo, album o etichette |
+| `"tramonto sul mare"` | la frase esatta |
+| `title:mare` · `folder:Viaggi` · `alt:molo` | solo in quel campo |
+| `tag:"vacanza al sole"` | un'etichetta |
+| `id:CODICE` | un'immagine precisa |
+
+**Tastiera.** La griglia si percorre con Tab; Invio o Spazio aprono l'immagine,
+le frecce la cambiano, Esc chiude e torna al punto di partenza.
+
+## Prove
+
+```bash
+bash bench/run.sh            # copia isolata, prove automatiche, dati reali mai toccati
+bash bench/run.sh --serve    # la stessa copia accesa, da provare nel browser
+```
+
+Per provare codice nuovo sui dati di un'installazione esistente:
+`--code /percorso/copia --data /percorso/installazione`.
 
 ## Sicurezza
 

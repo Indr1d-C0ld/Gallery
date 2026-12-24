@@ -298,14 +298,14 @@ function in_use_notes(array $shorts, array $word = ['vista', 'viste']): array {
   return $out;
 }
 
-/* Richieste al giorno negli ultimi $days giorni, per provenienza:
+/* Immagini servite (le non trovate stanno a parte) al giorno negli ultimi $days giorni, per provenienza:
  * [giorno => [src => n]], giorni senza dati a zero. */
 function usage_daily(int $days): array {
   $out = [];
   for ($i = $days - 1; $i >= 0; $i--) $out[stats_day_ago($i + 1)] = array_fill_keys(array_keys(STATS_SRC_LABEL), 0);
   if (!($st = stats_db())) return $out;
   try {
-    $q = $st->prepare("SELECT day, src, SUM(n) AS n FROM hits WHERE day >= ? GROUP BY day, src");
+    $q = $st->prepare("SELECT day, src, SUM(n) AS n FROM hits WHERE day >= ? AND ok = 1 GROUP BY day, src");
     $q->execute([stats_day_ago($days)]);
     foreach ($q->fetchAll() as $r) if (isset($out[$r['day']][$r['src']])) $out[$r['day']][$r['src']] = (int) $r['n'];
   } catch (Throwable $e) {}
@@ -318,19 +318,19 @@ function usage_sources(int $days, int $limit = 15): array {
   if (!($st = stats_db())) return [];
   try {
     $q = $st->prepare("SELECT src, ref, SUM(n) AS n, COUNT(DISTINCT short) AS images FROM hits
-                       WHERE day >= ? AND src IN ('pagina','diretto','servizio') GROUP BY src, ref ORDER BY n DESC LIMIT " . (int) $limit);
+                       WHERE day >= ? AND ok = 1 AND src IN ('pagina','diretto','servizio') GROUP BY src, ref ORDER BY n DESC LIMIT " . (int) $limit);
     $q->execute([stats_day_ago($days)]);
     return array_map(fn($r) => $r + ['label' => usage_label($r['src'], $r['ref']), 'url' => stats_ref_url($r['src'], $r['ref'])], $q->fetchAll());
   } catch (Throwable $e) { return []; }
 }
 
-/* Totali per provenienza (tutte, anche galleria e bot). */
-function usage_by_src(int $days): array {
+/* Totali per provenienza (tutte, anche galleria e bot); $ok = 0: le non trovate. */
+function usage_by_src(int $days, int $ok = 1): array {
   $out = array_fill_keys(array_keys(STATS_SRC_LABEL), 0);
   if (!($st = stats_db())) return $out;
   try {
-    $q = $st->prepare("SELECT src, SUM(n) AS n FROM hits WHERE day >= ? GROUP BY src");
-    $q->execute([stats_day_ago($days)]);
+    $q = $st->prepare("SELECT src, SUM(n) AS n FROM hits WHERE day >= ? AND ok = ? GROUP BY src");
+    $q->execute([stats_day_ago($days), $ok]);
     foreach ($q->fetchAll() as $r) if (isset($out[$r['src']])) $out[$r['src']] = (int) $r['n'];
   } catch (Throwable $e) {}
   return $out;

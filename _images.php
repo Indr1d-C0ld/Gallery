@@ -7,7 +7,7 @@
  * cominciato a divergere. Ogni lavoro sulle immagini sta QUI:
  *  - miniature (thumbs/FILE) e versioni ridotte in WebP (thumbs/FILE.wNNN.webp);
  *  - orientamento EXIF applicato a tutto cio' che produce GD;
- *  - rimozione dei dati di posizione (GPS) dagli originali;
+ *  - pulizia degli originali: via posizione, autore, numeri di serie, code;
  *  - un solo lavoro GD alla volta (lock), per non esaurire la memoria;
  *  - indirizzi pubblici e dati per gli snippet.
  * ========================================================================= */
@@ -54,6 +54,7 @@ function with_gd_lock(callable $fn, float $wait = 8.0) {
  * Restituisce blocchi [tipo, inizio, lunghezza]:
  *   'tiff'  dati EXIF (struttura TIFF): JPEG APP1, PNG eXIf, WebP EXIF
  *   'xmp'   pacchetti XMP: JPEG APP1, WebP "XMP "
+ *   'iptc'  dati IPTC/Photoshop: JPEG APP13
  *   'png'   chunk testuali dei PNG (tEXt/zTXt/iTXt), interi
  * Solo lettura; i JPEG si fermano all'inizio dei dati compressi.
  * ------------------------------------------------------------------------- */
@@ -74,6 +75,7 @@ function meta_blocks(string $b, string $mime): array {
         if (substr($b, $seg, 6) === "Exif\0\0") $out[] = ['tiff', $seg + 6, $slen - 6];
         elseif (str_starts_with(substr($b, $seg, 34), 'http://ns.adobe.com/')) $out[] = ['xmp', $seg, $slen];
       }
+      if ($m === 0xED) $out[] = ['iptc', $seg, $slen];
       $p += 2 + $len;
     }
   } elseif ($mime === 'image/png') {
@@ -156,44 +158,13 @@ function tiff_orientation(string $b, int $t, int $len): int {
   return 1;
 }
 
-/* Svuota l'IFD GPS sul posto: valori azzerati, voci azzerate, conteggio a
- * zero. La lunghezza del file non cambia, quindi nessun altro offset si
- * sposta e l'immagine resta identica byte per byte fuori da quei punti.
- * Orientamento e resto dell'EXIF restano. */
-function tiff_strip_gps(string &$b, int $t, int $len): bool {
-  $le = tiff_le($b, $t, $len);
-  if ($le === null || ($gps = tiff_gps_ifd($b, $t, $len, $le)) === null) return false;
-  $entries = tiff_entries($b, $t, $len, $le, $gps);
-  if (!$entries) return false;
-  foreach ($entries as [, $type, $cnt, $at]) {
-    $size = (TIFF_TYPE_SIZE[$type] ?? 1) * $cnt;
-    if ($size > 4) {
-      $off = tiff_u32($b, $at + 8, $le);
-      if ($off >= 8 && $off + $size <= $len) $b = substr_replace($b, str_repeat("\0", $size), $t + $off, $size);
-    }
-    $b = substr_replace($b, str_repeat("\0", 12), $at, 12);
-  }
-  $b = substr_replace($b, "\0\0", $t + $gps, 2);
-  return true;
-}
+/* ---- testo che rivela un luogo: XMP e simili, in qualunque punto del file ---- */
+const GPS_TEXT_HINT = '~[A-Za-z][\w.-]*:gps(latitude|longitude|position|coordinates)|photoshop:City\b|Iptc4xmpCore:Location\b|Iptc4xmpExt:Location(Created|Shown)~i';
+/* Coordinate dentro un video QuickTime/MP4 (foto in movimento): atomo ©xyz. */
+const GPS_VIDEO_HINT = '~\xA9xyz.{4}[+-]\d~s';
+/* Campi IPTC (record 2): citta', via o quartiere, provincia. */
+const GPS_IPTC_HINT = '~\x1C\x02[\x5A\x5C\x5F]..[^\x00]~s';
 
-/* ---- XMP: coordinate come attributi o elementi (exif:GPS..., drone-dji:Gps...) ---- */
-const XMP_GPS_PATTERNS = [
-  '~\s[A-Za-z][\w.-]*:gps\w*\s*=\s*"[^"]*"~i',
-  "~\\s[A-Za-z][\\w.-]*:gps\\w*\\s*=\\s*'[^']*'~i",
-  '~<([A-Za-z][\w.-]*:gps\w*)\b[^>]*>.*?</\1\s*>~is',
-  '~<[A-Za-z][\w.-]*:gps\w*\b[^>]*/>~i',
-];
-const GPS_TEXT_HINT = '~[A-Za-z][\w.-]*:gps(latitude|longitude|position|coordinates)~i';
-
-/* Sostituisce con spazi (stessa lunghezza: XML ancora valido). */
-function xmp_strip_gps(string &$b, int $off, int $len): bool {
-  $x = substr($b, $off, $len);
-  $y = preg_replace_callback(XMP_GPS_PATTERNS, fn($m) => str_repeat(' ', strlen($m[0])), $x);
-  if ($y === null || $y === $x) return false;
-  $b = substr_replace($b, $y, $off, $len);
-  return true;
-}
 
 /* Testo di un chunk tEXt/zTXt/iTXt dei PNG, decompresso se serve. */
 function png_text(string $type, string $data): string {
@@ -226,64 +197,171 @@ function png_text_has_gps(string $type, string $data): bool {
   return tiff_gps_count($tiff, 0, strlen($tiff)) > 0;
 }
 
-/* C'e' una posizione nel file? EXIF GPS non vuoto, XMP con GPS, chunk PNG,
- * e come rete di sicurezza qualunque nome di tag GPS in chiaro nel file. */
+/* C'e' una posizione nel file? EXIF GPS non vuoto, XMP, IPTC, chunk PNG; e
+ * poi in tutto il file, code comprese: i telefoni aggiungono dopo la foto un
+ * video ("foto in movimento") o altre immagini, ognuna con i suoi dati. */
 function has_location(string $path, string $mime): bool {
   $b = @file_get_contents($path);
   if ($b === false) return false;
   foreach (meta_blocks($b, $mime) as [$kind, $off, $len]) {
     if ($kind === 'tiff' && tiff_gps_count($b, $off, $len) > 0) return true;
-    if ($kind === 'xmp' && preg_match(GPS_TEXT_HINT, substr($b, $off, $len))) return true;
+    if ($kind === 'iptc' && preg_match(GPS_IPTC_HINT, substr($b, $off, $len))) return true;
     if ($kind === 'png' && png_text_has_gps(substr($b, $off + 4, 4), substr($b, $off + 8, $len - 12))) return true;
   }
-  return (bool) preg_match(GPS_TEXT_HINT, $b);
+  $n = strlen($b);
+  for ($p = 0; ($p = strpos($b, "Exif\0\0", $p)) !== false; $p += 6) {
+    if (tiff_gps_count($b, $p + 6, $n - $p - 6) > 0) return true;
+  }
+  return preg_match(GPS_TEXT_HINT, $b) || preg_match(GPS_VIDEO_HINT, $b);
 }
 
-/* PNG: eXIf svuotato del GPS (con CRC ricalcolato), chunk testuali con
- * posizione tolti per intero. I chunk sono indipendenti: nessun offset da
- * correggere. */
-function png_strip_gps(string $b): string {
-  $out = substr($b, 0, 8); $p = 8; $n = strlen($b);
+/* ---------------------------------------------------------------------------
+ * Pulizia prima della pubblicazione: resta solo cio' che serve a mostrare
+ * l'immagine (pixel compressi, profilo colore, orientamento, animazione).
+ * Se ne vanno EXIF (posizione, autore, numero di serie, data), XMP, IPTC,
+ * commenti, anteprime e tutto cio' che segue la fine dell'immagine.
+ * I dati compressi si copiano cosi' come sono: nessuna perdita di qualita'.
+ * Ogni funzione restituisce null se il file non ha la struttura attesa.
+ * ------------------------------------------------------------------------- */
+
+/* EXIF minimo: il solo orientamento. */
+function tiff_orientation_only(int $o): string {
+  return "II*\0" . pack('Vv', 8, 1) . pack('vvVvv', 0x0112, 3, 1, $o, 0) . pack('V', 0);
+}
+
+function jpeg_clean(string $b): ?string {
+  if (substr($b, 0, 2) !== "\xFF\xD8") return null;
+  $n = strlen($b); $p = 2;
+  $o = orientation_of($b, 'image/jpeg');
+  $out = ["\xFF\xD8"];
+  $exif = '';
+  if ($o !== 1) {
+    $exif = "Exif\0\0" . tiff_orientation_only($o);
+    $exif = "\xFF\xE1" . pack('n', strlen($exif) + 2) . $exif;
+  }
+  while ($p + 2 <= $n) {
+    if ($b[$p] !== "\xFF") return null;
+    $m = ord($b[$p + 1]);
+    if ($m === 0xFF) { $p++; continue; }                              // byte di riempimento
+    if ($m === 0xD9) { $out[] = "\xFF\xD9"; return implode('', $out); }  // fine: la coda non si copia
+    if ($m === 0x01 || ($m >= 0xD0 && $m <= 0xD7)) { $out[] = substr($b, $p, 2); $p += 2; continue; }
+    if ($p + 4 > $n) return null;
+    $len = unpack('n', substr($b, $p + 2, 2))[1];
+    if ($len < 2 || $p + 2 + $len > $n) return null;
+    $head = substr($b, $p + 4, 12);
+    $keep = match (true) {
+      $m === 0xE0 => str_starts_with($head, "JFIF\0"),
+      $m === 0xE2 => str_starts_with($head, "ICC_PROFILE\0"),
+      $m === 0xEE => str_starts_with($head, 'Adobe'),                 // serve a interpretare i colori
+      $m >= 0xE0 && $m <= 0xEF, $m === 0xFE => false,
+      default => true,
+    };
+    if ($exif !== '' && $m !== 0xE0) { $out[] = $exif; $exif = ''; }   // subito dopo JFIF
+    if ($keep) $out[] = substr($b, $p, 2 + $len);
+    $p += 2 + $len;
+    if ($m === 0xDA) {                                                // dati compressi fino al prossimo marcatore vero
+      if (!preg_match('~\xFF[^\x00\xD0-\xD7\xFF]~', $b, $mm, PREG_OFFSET_CAPTURE, $p)) {
+        $out[] = substr($b, $p);                                      // file troncato: si tiene com'e'
+        return implode('', $out);
+      }
+      $out[] = substr($b, $p, $mm[0][1] - $p);
+      $p = $mm[0][1];
+    }
+  }
+  return null;
+}
+
+function png_clean(string $b): ?string {
+  if (substr($b, 0, 8) !== "\x89PNG\r\n\x1a\n") return null;
+  $o = orientation_of($b, 'image/png');
+  $out = [substr($b, 0, 8)]; $p = 8; $n = strlen($b);
   while ($p + 12 <= $n) {
     $len = unpack('N', substr($b, $p, 4))[1]; $type = substr($b, $p + 4, 4);
-    if ($p + 12 + $len > $n) { $out .= substr($b, $p); break; }
-    $data = substr($b, $p + 8, $len);
-    if ($type === 'eXIf' && tiff_strip_gps($data, 0, $len)) {
-      $out .= pack('N', $len) . $type . $data . pack('N', crc32($type . $data));
-    } elseif (in_array($type, ['tEXt', 'zTXt', 'iTXt'], true) && png_text_has_gps($type, $data)) {
-      // via il chunk
-    } else {
-      $out .= substr($b, $p, 12 + $len);
+    if ($p + 12 + $len > $n) return null;
+    if ($type === 'eXIf') {
+      if ($o !== 1) { $d = 'eXIf' . tiff_orientation_only($o); $out[] = pack('N', strlen($d) - 4) . $d . pack('N', crc32($d)); $o = 1; }
+    } elseif (!in_array($type, ['tEXt', 'zTXt', 'iTXt', 'tIME'], true)) {
+      $out[] = substr($b, $p, 12 + $len);
     }
+    if ($type === 'IEND') return implode('', $out);
     $p += 12 + $len;
-    if ($type === 'IEND') break;
   }
-  return $out;
+  return null;
 }
 
-/* Toglie i dati di posizione dal file, sul posto. Esito:
- *   0  non c'erano;
- *   1  tolti senza toccare l'immagine (stessi pixel, stessa compressione);
- *   2  ultima risorsa: immagine risalvata senza metadati (orientamento
- *      applicato ai pixel), perche' la posizione era in una forma sconosciuta;
- *  -1  impossibile toglierla.
- */
-function strip_location(string $path, string $mime): int {
-  if (!has_location($path, $mime)) return 0;
-  $b = (string) file_get_contents($path);
-  if ($mime === 'image/png') {
-    $b = png_strip_gps($b);
-  } else {
-    // dal fondo verso l'inizio: gli interventi non spostano nulla, ma cosi'
-    // resta vero anche se un giorno uno dovesse farlo
-    foreach (array_reverse(meta_blocks($b, $mime)) as [$kind, $off, $len]) {
-      if ($kind === 'tiff') tiff_strip_gps($b, $off, $len);
-      elseif ($kind === 'xmp') xmp_strip_gps($b, $off, $len);
+function webp_clean(string $b): ?string {
+  if (substr($b, 0, 4) !== 'RIFF' || substr($b, 8, 4) !== 'WEBP') return null;
+  $o = orientation_of($b, 'image/webp');
+  $end = min(strlen($b), 8 + unpack('V', substr($b, 4, 4))[1]);       // oltre: coda estranea
+  $out = ''; $p = 12;
+  while ($p + 8 <= $end) {
+    $type = substr($b, $p, 4); $len = unpack('V', substr($b, $p + 4, 4))[1];
+    if ($p + 8 + $len > $end) return null;
+    if (in_array($type, ['VP8 ', 'VP8L', 'VP8X', 'ANIM', 'ANMF', 'ALPH', 'ICCP'], true)) {
+      $c = substr($b, $p, 8 + $len) . ($len & 1 ? "\0" : '');
+      if ($type === 'VP8X') $c[8] = chr((ord($c[8]) & ~0x0C) | ($o !== 1 ? 0x08 : 0));   // bit EXIF e XMP
+      $out .= $c;
     }
+    $p += 8 + $len + ($len & 1);
   }
-  file_put_contents($path, $b);
-  if (!has_location($path, $mime)) return 1;
-  return (reencode_plain($path, $mime) && !has_location($path, $mime)) ? 2 : -1;
+  if ($out === '') return null;
+  if ($o !== 1) { $t = tiff_orientation_only($o); $out .= 'EXIF' . pack('V', strlen($t)) . $t; }
+  return 'RIFF' . pack('V', strlen($out) + 4) . 'WEBP' . $out;
+}
+
+function gif_clean(string $b): ?string {
+  if (!preg_match('~^GIF8[79]a~', $b) || strlen($b) < 14) return null;
+  $n = strlen($b); $f = ord($b[10]);
+  $p = 13 + ($f & 0x80 ? 3 << (($f & 7) + 1) : 0);
+  $out = [substr($b, 0, $p)];
+  $skip = function (int $q) use ($b, $n): ?int {                      // fine di una catena di sotto-blocchi
+    while ($q < $n) { $l = ord($b[$q]); $q += 1 + $l; if ($l === 0) return $q; }
+    return null;
+  };
+  while ($p < $n) {
+    $c = ord($b[$p]);
+    if ($c === 0x3B) { $out[] = "\x3B"; return implode('', $out); }
+    if ($c === 0x21 && $p + 2 < $n) {
+      $q = $skip($p + 2);
+      if ($q === null) return null;
+      $label = ord($b[$p + 1]);
+      $app = substr($b, $p + 3, 11);
+      if ($label !== 0xFE && ($label !== 0xFF || in_array($app, ['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012'], true))) $out[] = substr($b, $p, $q - $p);
+      $p = $q;
+    } elseif ($c === 0x2C && $p + 10 < $n) {
+      $f = ord($b[$p + 9]);
+      $q = $skip($p + 10 + ($f & 0x80 ? 3 << (($f & 7) + 1) : 0) + 1);
+      if ($q === null) return null;
+      $out[] = substr($b, $p, $q - $p);
+      $p = $q;
+    } else return null;
+  }
+  return null;
+}
+
+/* Pulisce il file sul posto. Risultato:
+ *   ok         false: contiene una posizione che non si riesce a togliere;
+ *   location   c'era una posizione, ed e' stata tolta;
+ *   metadata   e' stato tolto qualcosa (posizione compresa);
+ *   reencoded  struttura insolita con una posizione dentro: immagine risalvata. */
+function clean_image(string $path, string $mime): array {
+  $loc = has_location($path, $mime);
+  $b = (string) file_get_contents($path);
+  $c = match ($mime) {
+    'image/jpeg' => jpeg_clean($b),
+    'image/png'  => png_clean($b),
+    'image/webp' => webp_clean($b),
+    'image/gif'  => gif_clean($b),
+    default      => null,
+  };
+  $changed = $c !== null && $c !== $b;
+  if ($changed && file_put_contents($path, $c) !== strlen($c)) return ['ok' => false, 'location' => $loc, 'metadata' => false, 'reencoded' => false];
+  $re = false;
+  if ($c === null || ($loc && has_location($path, $mime))) {          // struttura non riconosciuta
+    $re = reencode_plain($path, $mime);
+    if ($loc && (!$re || has_location($path, $mime))) return ['ok' => false, 'location' => true, 'metadata' => false, 'reencoded' => $re];
+  }
+  return ['ok' => true, 'location' => $loc, 'metadata' => $changed || $re, 'reencoded' => $re];
 }
 
 /* ---------------------------------------------------------------------------
@@ -378,20 +456,41 @@ function gd_job(string $what, callable $fn): bool {
   }
 }
 
-/* Miniatura: lato lungo $THUMB_MAX_W, stesso formato dell'originale. */
+/* Miniatura: lato lungo $THUMB_MAX_W, in WebP (~60% in meno). Il file si
+ * chiama come l'originale anche se dentro c'e' un WebP: il tipo da dichiarare
+ * lo dice file_mime(), cosi' valgono anche le miniature di prima. */
 function make_thumb(string $src, string $dst, string $mime): bool {
   global $THUMB_MAX_W;
   return gd_job('miniatura di ' . basename($src),
-    fn() => render_scaled($src, $dst, $mime, $mime, $THUMB_MAX_W, $THUMB_MAX_W, 85));
+    fn() => render_scaled($src, $dst, $mime, 'image/webp', $THUMB_MAX_W, $THUMB_MAX_W, 82));
 }
 
-/* Versione ridotta in WebP, larga $w (vedi derived_width()). */
+/* Tipo vero di un'immagine prodotta da qui, dai primi byte. */
+function file_mime(string $path, string $default): string {
+  $h = (string) @file_get_contents($path, false, null, 0, 12);
+  if (str_starts_with($h, 'RIFF') && substr($h, 8, 4) === 'WEBP') return 'image/webp';
+  if (str_starts_with($h, "\x89PNG")) return 'image/png';
+  if (str_starts_with($h, "\xFF\xD8")) return 'image/jpeg';
+  if (str_starts_with($h, 'GIF8')) return 'image/gif';
+  return $default;
+}
+
+/* Versione ridotta in WebP, larga $w (vedi derived_width()). Se pesa quanto
+ * l'originale o di piu' (capita con le schermate a pochi colori) non serve:
+ * al suo posto resta un file vuoto, che vuol dire "manda l'originale". */
 function make_derived(string $src, string $dst, string $mime, int $w): bool {
   return gd_job("versione da $w px di " . basename($src),
-    fn() => is_file($dst) || render_scaled($src, $dst, $mime, 'image/webp', $w, PHP_INT_MAX, 82));
+    function () use ($src, $dst, $mime, $w) {
+      if (is_file($dst)) return true;
+      $new = $dst . '.tmp-new';
+      if (!render_scaled($src, $new, $mime, 'image/webp', $w, PHP_INT_MAX, 82)) return false;
+      clearstatcache();
+      if (filesize($new) >= filesize($src)) file_put_contents($new, '');
+      return rename($new, $dst);
+    });
 }
 
-/* Ultima risorsa di strip_location(): immagine risalvata senza metadati,
+/* Ultima risorsa di clean_image(): immagine risalvata senza metadati,
  * con l'orientamento applicato ai pixel. Per JPEG e WebP comporta una
  * nuova compressione. */
 function reencode_plain(string $path, string $mime): bool {
@@ -513,6 +612,18 @@ function ui_thumb_url(array $r): string {
   global $BASE_URL;
   return $BASE_URL . '/' . (ui_hidden($r) ? 'view.php' : 'i.php') . '?c=' . $r['short'] . '&thumb=1&v=' . thumb_version((string) $r['filename']);
 }
+/* srcset e sizes per la griglia, che ritaglia le miniature in un quadrato di
+ * circa 290 px: un'immagine larga va chiesta piu' larga del riquadro, in
+ * proporzione, altrimenti viene ingrandita e si vede sfocata. */
+function ui_srcset(array $r, int $box = 290): string {
+  global $BASE_URL;
+  $w = (int) $r['width']; $h = max(1, (int) $r['height']);
+  $ws = derived_widths_for($w, (string) $r['mime']);
+  if (!$ws) return '';
+  $u = $BASE_URL . '/' . (ui_hidden($r) ? 'view.php' : 'i.php') . '?c=' . $r['short'] . '&v=' . IMAGE_PIPELINE . '&w=';
+  $set = implode(', ', array_map(fn($x) => $u . $x . ' ' . $x . 'w', $ws));
+  return ' srcset="' . htmlspecialchars($set, ENT_QUOTES) . '" sizes="' . (int) ceil($box * max(1, $w / $h)) . 'px"';
+}
 function ui_full_url(array $r): string {
   global $BASE_URL;
   return ui_hidden($r) ? $BASE_URL . '/view.php?c=' . $r['short'] : $BASE_URL . '/i/' . $r['short'];
@@ -542,7 +653,11 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
   // Miniatura: se manca prova a generarla, altrimenti l'originale
   if ($wantThumb && $USE_THUMBS) {
     if (!is_file($thumb_path)) make_thumb($full_path, $thumb_path, $mime);
-    if (is_file($thumb_path)) $serve_path = $thumb_path;
+    if (is_file($thumb_path)) {
+      $serve_path = $thumb_path;
+      $serve_mime = file_mime($thumb_path, $mime);
+      if ($serve_mime === 'image/webp') $serve_name = pathinfo($fname, PATHINFO_FILENAME) . '.webp';
+    }
   }
 
   // Versione ridotta: ?w=640 -> WebP, prodotta una volta e poi servita dal
@@ -551,7 +666,9 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
   if ($dw > 0) {
     $dpath = derived_path($fname, $dw);
     if (!is_file($dpath)) make_derived($full_path, $dpath, $mime, $dw);
-    if (is_file($dpath)) {
+    if (is_file($dpath) && filesize($dpath) === 0) {
+      // la versione ridotta peserebbe di piu': va bene l'originale
+    } elseif (is_file($dpath)) {
       $serve_path = $dpath;
       $serve_mime = 'image/webp';
       $serve_name = pathinfo($fname, PATHINFO_FILENAME) . '.w' . $dw . '.webp';
@@ -573,7 +690,7 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
     // l'indirizzo porta una versione (?v=), altrimenti un giorno. Il ripiego
     // sull'originale al posto di una versione ridotta: un minuto.
     if ($fallback) header("Cache-Control: public, max-age=60");
-    elseif ($serve_path === $full_path || get_str('v') !== '') header("Cache-Control: public, max-age=31536000, immutable");
+    elseif (($serve_path === $full_path && $dw === 0) || get_str('v') !== '') header("Cache-Control: public, max-age=31536000, immutable");
     else header("Cache-Control: public, max-age=86400");
   } elseif ($cache === 'private') {
     header("Cross-Origin-Resource-Policy: same-origin");

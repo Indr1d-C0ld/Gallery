@@ -14,6 +14,8 @@ function human_size(?int $b): string {
   return ($i ? round($b, 1) : $b) . ' ' . $u[$i];
 }
 
+function frames(int $n): string { return $n === 1 ? '1 fotogramma' : "$n fotogrammi"; }
+
 /* ---- Input ----
  * f assente        -> scope "all"  (mostra tutto l'archivio)
  * f="" (esplicito) -> scope "folder" con folder vuoto (senza album)
@@ -25,7 +27,7 @@ $scope  = isset($_GET['f']) ? 'folder' : 'all';
 $folder = norm_folder(get_str('f'));
 $tag    = norm_tag(get_str('tag'));
 $view   = get_str('v') === 'album' ? 'album' : '';
-$q      = substr(preg_replace('~\s+~', ' ', trim(get_str('q'))), 0, 80);
+$q      = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub(get_str('q'), 'UTF-8'))), 0, 80);
 $ok     = substr(preg_replace('~[^A-Za-z0-9_-]~', '', trim(get_str('ok'))), 0, 16);
 $per    = 48;
 
@@ -53,7 +55,7 @@ $qs = function (array $ov = []) use ($scope, $folder, $q, $page, $tag) {
 // theme_head() applica gia' l'escape: qui si passa testo grezzo (vedi #13)
 theme_head('Gallery', $view === 'album'
   ? count($albumNames) . ' album'
-  : $total . ' fotogrammi' . ($scope === 'all' ? ' in archivio' : ' · ' . ($folder === '' ? 'senza album' : $folder)) . ($tag !== '' ? ' · ' . $tag : ''));
+  : frames($total) . ($scope === 'all' ? ' in archivio' : ' · ' . ($folder === '' ? 'senza album' : $folder)) . ($tag !== '' ? ' · ' . $tag : ''));
 ?>
 
 <?php if ($ok !== ''):
@@ -82,7 +84,8 @@ theme_head('Gallery', $view === 'album'
   <form class="search" method="get">
     <?php if ($scope === 'folder'): ?><input type="hidden" name="f" value="<?= htmlspecialchars($folder) ?>"><?php endif; ?>
     <input type="search" name="q" value="<?= htmlspecialchars($q) ?>"
-           placeholder="tramonto · folder:Viaggi · title:mare · id:abc123" style="min-width:280px">
+           aria-label="Cerca nelle immagini"
+           placeholder="tramonto · folder:Viaggi · title:mare · id:abc123">
     <button type="submit">Cerca</button>
     <?php if ($q !== ''): ?><a class="btn ghost" href="<?= $scope === 'folder' ? '?f=' . urlencode($folder) : '?' ?>">Reset</a><?php endif; ?>
     <?php if (current_user() !== null): ?><a class="btn ghost" href="<?= htmlspecialchars($BASE_URL) ?>/admin/">↗ admin</a><?php endif; ?>
@@ -108,15 +111,17 @@ theme_head('Gallery', $view === 'album'
 <?php endif; ?>
 
 <?php if (current_user() !== null): ?>
-<div class="slot" id="carica">
-  <h2>Nuovo provino</h2>
+<details class="slot" id="carica" open>
+  <summary><h2>Nuovo provino</h2></summary>
+  <script>/* sul telefono parte chiuso: prima le immagini */
+  if (window.matchMedia && matchMedia('(max-width:560px)').matches) document.getElementById('carica').open = false;</script>
   <form action="upload.php" method="post" enctype="multipart/form-data"
         data-uploader data-max="<?= (int)$MAX_BYTES ?>">
     <?= csrf_field() ?>
-    <input type="file" name="img" accept="image/jpeg,image/png,image/gif,image/webp" multiple required>
-    <input type="text" name="folder" placeholder="album (opz.)" value="<?= htmlspecialchars($folder) ?>" list="albums">
-    <input type="text" name="title" placeholder="titolo (opz.)">
-    <input type="text" name="alt" placeholder="alt (opz.)">
+    <input type="file" name="img" aria-label="Immagini da caricare" accept="image/jpeg,image/png,image/gif,image/webp" multiple required>
+    <input type="text" name="folder" aria-label="Album" placeholder="album (opz.)" value="<?= htmlspecialchars($folder) ?>" list="albums">
+    <input type="text" name="title" aria-label="Titolo" placeholder="titolo (opz.)">
+    <input type="text" name="alt" aria-label="Testo alternativo" placeholder="alt (opz.)">
     <button type="submit" data-up-submit>Carica</button>
     <label class="fmt">formato <select data-snip-format aria-label="Formato degli snippet"></select></label>
   </form>
@@ -125,7 +130,7 @@ theme_head('Gallery', $view === 'album'
     titolo e alt scritti qui sopra, e alla fine il link è già negli appunti nel formato scelto.</p>
   <div class="up-status" data-up-status hidden></div>
   <ol class="tray" data-tray hidden></ol>
-</div>
+</details>
 <div class="dropzone" data-dropzone hidden><span>Rilascia per caricare</span></div>
 <datalist id="albums"><?php foreach ($albumNames as $a): ?><option value="<?= htmlspecialchars($a) ?>"><?php endforeach; ?></datalist>
 <?php endif; ?>
@@ -139,7 +144,7 @@ theme_head('Gallery', $view === 'album'
   $href = '?f=' . rawurlencode($al['name']); ?>
   <a class="frame album-card" href="<?= htmlspecialchars($href) ?>">
     <?php if ($cov): ?><img class="shot" loading="lazy" decoding="async" alt=""
-      src="<?= htmlspecialchars(ui_thumb_url($cov)) ?>"><?php endif; ?>
+      src="<?= htmlspecialchars(ui_thumb_url($cov)) ?>"<?= ui_srcset($cov) ?>><?php endif; ?>
     <span class="cap">
       <span class="ttl"><?= htmlspecialchars($al['name']) ?></span>
       <span class="dim"><?= (int) $al['n'] ?> immagini</span>
@@ -166,15 +171,15 @@ foreach ($rows as $r):
   $meta  = trim($dim . ($dim && $r['size'] ? ' · ' : '') . human_size($r['size']));
 ?>
   <figure class="frame">
-    <img class="shot" loading="lazy" decoding="async"
-         src="<?= htmlspecialchars($tb) ?>" alt="<?= htmlspecialchars($alttx) ?>"
+    <img class="shot" loading="lazy" decoding="async" tabindex="0" role="button" aria-haspopup="dialog"
+         src="<?= htmlspecialchars($tb) ?>"<?= ui_srcset($r) ?> alt="<?= htmlspecialchars($alttx) ?>"
          data-full="<?= htmlspecialchars($full) ?>"
          data-title="<?= htmlspecialchars($label ?: $r['short']) ?>"
-         data-meta="<?= htmlspecialchars(($r['folder'] ?: 'root') . ' · ' . $meta) ?>">
+         data-meta="<?= htmlspecialchars(($r['folder'] ?: 'senza album') . ' · ' . $meta) ?>">
     <figcaption class="cap">
       <div class="row1"><span><?= sprintf('%03d', $n) ?></span><span><?= date('Y-m-d', $r['created_at']) ?></span></div>
       <div class="ttl"><?= htmlspecialchars($label) ?: '&nbsp;' ?></div>
-      <div class="dim"><?= htmlspecialchars($r['folder'] ?: 'root') ?><?= $meta ? ' · ' . htmlspecialchars($meta) : '' ?><?= !empty($r['private']) ? ' · <span class="use priv">privata</span>' : '' ?></div>
+      <div class="dim"><?= htmlspecialchars($r['folder'] ?: 'senza album') ?><?= $meta ? ' · ' . htmlspecialchars($meta) : '' ?><?= !empty($r['private']) ? ' · <span class="use priv">privata</span>' : '' ?></div>
       <?php if ($r['tags']): ?><div class="chips small"><?php foreach ($r['tags'] as $tg): ?><a class="chip" href="?tag=<?= urlencode($tg) ?>"><?= htmlspecialchars($tg) ?></a><?php endforeach; ?></div><?php endif; ?>
       <?= snippet_box($r, '· altri formati ·') ?>
     </figcaption>
@@ -221,6 +226,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var files = [].slice.call(list || []);
     if (!files.length) return;
     tray.hidden = false;
+    form.closest('details').open = true;
     files.forEach(function (f) {
       var li = el('li', 'up-item'), img = el('img', 'up-thumb'), body = el('div', 'up-body');
       var name = (origin === 'paste' && (!f.name || /^image\.\w+$/.test(f.name))) ? 'immagine incollata' : (f.name || 'immagine');
@@ -296,7 +302,8 @@ document.addEventListener('DOMContentLoaded', function () {
       : d.duplicate
       ? 'già in archivio' + (d.folder ? ' (album ' + d.folder + ')' : '') + ': link esistente, nessun doppione'
       : 'caricata · ' + d.width + '×' + d.height;
-    if (d.location_removed) job.msg.textContent += ' · posizione GPS rimossa';
+    if (d.location_removed) job.msg.textContent += ' · posizione rimossa';
+    else if (d.metadata_removed) job.msg.textContent += ' · dati nascosti rimossi';
     var box = el('div', 'snip'), copy = el('button', 'snip-copy', 'copia');
     var det = el('details'), all = el('div', 'copies');
     box.setAttribute('data-snip', JSON.stringify(d));
@@ -376,5 +383,5 @@ theme_foot([
   'pages' => $pages,
   'prev'  => $page > 1      ? $qs(['p' => $page - 1]) : null,
   'next'  => $page < $pages ? $qs(['p' => $page + 1]) : null,
-  'label' => $view === 'album' ? count($albumNames) . ' album' : $total . ' fotogrammi',
+  'label' => $view === 'album' ? count($albumNames) . ' album' : frames($total),
 ], 'Archivio privato');

@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-24 (7) — Correzioni: dati nascosti, statistiche, ricerca, miniature, tastiera e telefono
+
+**Dati nascosti.** La posizione poteva restare nelle foto in movimento, nelle
+immagini in coda al file e nei campi IPTC, e l'EXIF conservava autore e numero
+di serie. Ora si tengono solo pixel, profilo colore, orientamento e animazione,
+senza ricomprimere. La risposta dell'upload ha il nuovo campo
+`metadata_removed`. I doppioni si riconoscono anche dal file com'era prima
+della pulizia.
+
+**Statistiche.** Il cruscotto contava come viste anche i 404: ora le richieste
+a immagini mancanti sono a parte.
+
+**Album e ricerca.** I nomi degli album conservano gli accenti («Città»
+diventava «Citt»). La ricerca trova le parole dall'inizio, cerca anche nelle
+etichette, accetta le frasi fra virgolette e ordina per data.
+
+**Miniature.** In WebP, con `srcset`: niente più miniature ingrandite e
+sfocate. Una versione ridotta più pesante dell'originale non viene più servita.
+
+**Pannello.** «Salva» e «Rigenera thumb» tornano alla riga dell'immagine e
+confermano l'esito.
+
+**Accessibilità e telefono.** Griglia e lightbox usabili da tastiera, contrasto
+dei testi secondari e del rosso corretto nel tema chiaro. Sul telefono il
+riquadro di caricamento parte chiuso e la prima immagine si vede subito.
+
+**Dopo l'aggiornamento.** `php regen_thumbs.php --all`, come utente web,
+converte le miniature esistenti; senza, restano valide nel vecchio formato.
+
 ## 2026-10-09 (6) — Collegarla al resto del server: API completa, private, link a scadenza, screenshot, Telegram
 
 **Migrazione 5.** `images.private`, tabelle `shares`, `telegram_users`,
