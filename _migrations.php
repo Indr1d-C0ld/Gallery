@@ -26,6 +26,10 @@
  * precedente del codice resta sempre possibile.
  * ========================================================================= */
 
+/* Versione di Gallery, la stessa della prima voce di CHANGELOG.md (lo controlla
+ * il banco) e del tag su GitHub. La vede solo chi entra nel pannello. */
+const GALLERY_VERSION = '1.0.0';
+
 function gallery_migrations(): array {
   return [
 

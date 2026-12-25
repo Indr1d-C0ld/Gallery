@@ -334,7 +334,20 @@ sceglie in `secret.php`, prima di lanciare `apply_root_tasks.sh`:
 - In un'installazione precedente a questa opzione, `config.php` va rifatto da
   `config.sample.php`.
 
-**Aggiornamento da una versione precedente al 25/12/2026 (10):** gli album
+### Aggiornare
+
+```bash
+cd /var/www/html/gallery
+sudo git pull --ff-only
+bash bench/live_check.sh      # controlla l'installazione, senza scrivere nulla
+```
+
+Il database si adegua da solo alla prima richiesta. Le versioni hanno un numero
+`X.Y.Z`: se cambia il primo c'è qualcosa da fare a mano, e il
+[CHANGELOG](CHANGELOG.md) dice che cosa. Prima di aggiornare conviene copiare il
+database e `uploads/`.
+
+**Da una versione precedente al 25/12/2026 (10):** gli album
 condivisi e le pagine delle immagini richiedono la nuova conf di Apache. Basta
 rilanciare `sudo bash apply_root_tasks.sh --yes --host tuo-dominio.tld`; fino
 ad allora chi apre quei link si vede chiedere la password, e il pannello lo

@@ -1,5 +1,20 @@
 # Changelog
 
+Dalla 1.0.0 le versioni hanno un numero, `X.Y.Z`: cambia **X** quando per
+aggiornare bisogna fare qualcosa a mano, **Y** quando arrivano novità, **Z**
+quando ci sono solo correzioni. Prima le voci portavano la data.
+
+## 1.0.0 — 2026-12-25 — Prima versione numerata
+
+Raccoglie tutto ciò che c'è nelle voci qui sotto.
+
+**Novità.** Il numero di versione si vede in fondo al pannello e nel Cruscotto,
+non sulle pagine aperte a tutti. `live_check.sh` lo riporta.
+
+**Da fare all'aggiornamento.** Nulla.
+
+**Banco.** 611 prove, 610 sull'archivio di esempio.
+
 ## 2026-12-25 (16) — Percorso configurabile
 
 **Novità.** Gallery non è più legata a `/var/www/html/gallery` e a `/gallery/`:

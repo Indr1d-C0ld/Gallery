@@ -606,6 +606,7 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
           <a href="<?= view_url(['uso' => 'mai']) ?>"><?= count(array_diff($visible, array_map('strval', array_keys($useAll)))) ?> mai viste</a></span></div>
       <?php endif; ?>
     </div>
+    <p class="note">Gallery <?= h(GALLERY_VERSION) ?> · <a href="https://github.com/Indr1d-C0ld/Gallery/releases" target="_blank" rel="noopener noreferrer">versioni e novità</a></p>
     <?php if ($stats['ok']): ?>
     <p class="note">Statistiche dai log di Apache, aggiornate il <?= h(date('d/m/Y \a\l\l\e H:i', (int) $stats['updated'])) ?>, dati dal <?= h($since) ?>.
       Ogni immagine servita (originale, ridotta o miniatura) conta una vista; non si conservano indirizzi IP.
@@ -1126,7 +1127,7 @@ if ($view === '' || $view === 'cestino') {
     'prev'  => $page > 1      ? $mk($page - 1) : null,
     'next'  => $page < $pages ? $mk($page + 1) : null,
     'label' => $sub,
-  ], 'Pannello admin', false);
+  ], 'Pannello admin · ' . GALLERY_VERSION, false);
 } else {
-  theme_foot(null, 'Pannello admin', false);
+  theme_foot(null, 'Pannello admin · ' . GALLERY_VERSION, false);
 }

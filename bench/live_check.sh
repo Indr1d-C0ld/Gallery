@@ -66,7 +66,8 @@ read -r DB HOST LATEST < <(php -r '
   if (is_file($argv[1] . "/_migrations.php")) { require $argv[1] . "/_migrations.php"; $latest = schema_latest(); }
   echo $db, " ", $host, " ", $latest, "\n";' "$APP")
 BASE="$(php -r 'require $argv[1] . "/config.php"; echo rtrim((string) parse_url($BASE_URL, PHP_URL_PATH), "/");' "$APP" 2>/dev/null)" || BASE=/gallery
-echo "app: $APP · DB: $DB · indirizzo: $HOST$BASE/ · utente web: $WEB_USER"
+VER="$(php -r 'require $argv[1] . "/_migrations.php"; echo defined("GALLERY_VERSION") ? GALLERY_VERSION : "?";' "$APP" 2>/dev/null)"
+echo "app: $APP · versione: $VER · DB: $DB · indirizzo: $HOST$BASE/ · utente web: $WEB_USER"
 
 # ---------------------------------------------------------------------------
 say "Permessi per $WEB_USER"

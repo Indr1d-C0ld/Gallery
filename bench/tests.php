@@ -2126,6 +2126,16 @@ group('Integrità degli originali', function () use ($C, $WWW, $TMP) {
 });
 
 /* ======================================================================= */
+group('Numero di versione', function () use ($WWW) {
+  preg_match('~^## (\d+\.\d+\.\d+) — \d{4}-\d{2}-\d{2} — ~m', (string) file_get_contents("$WWW/CHANGELOG.md"), $m, PREG_OFFSET_CAPTURE);
+  $first = strpos((string) file_get_contents("$WWW/CHANGELOG.md"), "\n## ") + 1;
+  check('la stessa nel codice e nella prima voce del CHANGELOG', ($m[1][0] ?? '') === GALLERY_VERSION && $m[0][1] === $first, GALLERY_VERSION . ' / ' . ($m[1][0] ?? '-'));
+  check('  si vede nel pannello', str_contains(browser_get('/gallery/admin/')['body'], 'Pannello admin · ' . GALLERY_VERSION) && str_contains(browser_get('/gallery/admin/?v=cruscotto')['body'], 'Gallery ' . GALLERY_VERSION));
+  $out = req('GET', '/gallery/p/nonesiste')['body'] . req('GET', '/gallery/a/' . str_repeat('A', 22))['body'];
+  check('  non sulle pagine aperte a tutti', $out !== '' && !str_contains($out, GALLERY_VERSION));
+});
+
+/* ======================================================================= */
 group('Percorso configurabile (BASE_PATH)', function () use ($WWW, $TMP) {
   $d = "$TMP/percorso"; mkdir($d); copy("$WWW/config.sample.php", "$d/config.php"); copy("$WWW/apply_root_tasks.sh", "$d/apply_root_tasks.sh");
   $sec = fn(?string $p) => file_put_contents("$d/secret.php", '<?php return ' . var_export(['ALLOWED_HOSTS' => ['foto.test']] + ($p === null ? [] : ['BASE_PATH' => $p]), true) . ';');

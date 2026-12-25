@@ -339,7 +339,20 @@ The folder is wherever you clone the repo. The address is chosen in
 - In an installation older than this option, `config.php` must be made again from
   `config.sample.php`.
 
-**Updating from a version earlier than 2026-12-25 (10):** shared albums and image
+### Updating
+
+```bash
+cd /var/www/html/gallery
+sudo git pull --ff-only
+bash bench/live_check.sh      # checks the installation, writes nothing
+```
+
+The database adapts by itself at the first request. Versions have a number,
+`X.Y.Z`: if the first part changes there is something to do by hand, and the
+[changelog](CHANGELOG.md) (in Italian) says what. Before updating it is wise to
+copy the database and `uploads/`.
+
+**From a version earlier than 2026-12-25 (10):** shared albums and image
 pages need the new Apache configuration. Just run
 `sudo bash apply_root_tasks.sh --yes --host your-domain.tld` again; until then,
 whoever opens those links is asked for the password, and the panel says so.
