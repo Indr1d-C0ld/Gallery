@@ -1414,11 +1414,12 @@ group('Telegram, screenshot dal desktop', function () use (&$first, $C, $WWW, $T
   file_put_contents("$WWW/secret.php", $sec);
 
   // --- ShareX: il file scaricato, usato come lo userebbe ShareX
-  check('configurazioni: solo dietro login', req('GET', '/gallery/admin/tools.php?f=sharex')['code'] === 401);
-  $r = req('GET', '/gallery/admin/tools.php?f=sharex&album=Desktop', ['auth' => true]);
+  check('configurazioni: solo dietro login', req('GET', '/gallery/admin/tools.php?f=sharex')['code'] === 401 && browser_get('/gallery/admin/tools.php?f=sharex')['code'] === 405
+    && browser_post('/gallery/admin/tools.php', ['f' => 'sharex'])['code'] === 419);
+  $r = browser_post('/gallery/admin/tools.php', ['csrf' => csrf(), 'f' => 'sharex', 'album' => 'Desktop']);
   $sx = json_decode($r['body'], true);
   check('ShareX (.sxcu): indirizzo, token in intestazione, campo img, album', ($sx['RequestURL'] ?? '') === $C['base'] . '/gallery/api/upload.php'
-    && ($sx['Headers']['X-Api-Token'] ?? '') === $C['token'] && ($sx['FileFormName'] ?? '') === 'img' && ($sx['Arguments']['folder'] ?? '') === 'Desktop'
+    && str_starts_with($sx['Headers']['X-Api-Token'] ?? '', 'gal_') && !str_contains($r['body'], $C['token']) && ($sx['FileFormName'] ?? '') === 'img' && ($sx['Arguments']['folder'] ?? '') === 'Desktop'
     && ($sx['URL'] ?? '') === '{json:url}' && str_contains($r['h']['content-disposition'] ?? '', 'Gallery.sxcu') && ($r['h']['cache-control'] ?? '') === 'no-store');
   $h = []; foreach ($sx['Headers'] ?? [] as $k => $v) $h[] = "$k: $v";
   $up = req('POST', '/gallery/api/upload.php', ['headers' => $h, 'post' => ['img' => new CURLFile(make_img('sharex', 222, 111, 'png'), 'image/png', 'Screenshot.png')] + ($sx['Arguments'] ?? [])]);
@@ -1427,11 +1428,11 @@ group('Telegram, screenshot dal desktop', function () use (&$first, $C, $WWW, $T
     && isset($uj['thumb'], $uj['delete']) && row($uj['id'])['folder'] === 'Desktop', substr($up['body'], 0, 100));
 
   // --- Flameshot: lo script scaricato, con flameshot e gli appunti finti
-  $r = req('GET', '/gallery/admin/tools.php?f=flameshot&album=Desktop', ['auth' => true]);
+  $r = browser_post('/gallery/admin/tools.php', ['csrf' => csrf(), 'f' => 'flameshot', 'album' => 'Desktop']);
   $sh = "$TMP/gallery-screenshot.sh";
   file_put_contents($sh, $r['body']);
   exec('bash -n ' . escapeshellarg($sh) . ' 2>&1', $o, $rc);
-  check('Flameshot: script valido, con indirizzo e token', $rc === 0 && str_contains($r['body'], $C['base'] . '/gallery/api/upload.php') && str_contains($r['body'], $C['token']));
+  check('Flameshot: script valido, con indirizzo e token', $rc === 0 && str_contains($r['body'], $C['base'] . '/gallery/api/upload.php') && preg_match("~TOKEN='gal_[A-Za-z0-9_-]{32}'~", $r['body']) && !str_contains($r['body'], $C['token']));
   $bin = "$TMP/finti-bin"; @mkdir($bin);
   $png = make_img('flameshot', 321, 123, 'png');
   file_put_contents("$bin/flameshot", "#!/bin/sh\n[ \"\$FINTO_ESC\" = 1 ] && exit 1\ncat " . escapeshellarg($png) . "\n");
@@ -1961,6 +1962,99 @@ group('Album condivisi e pagine pubbliche', function () use ($C, $WWW, $TMP) {
   $ln = fn($ref, $u = '-') => stats_parse_line(trim(alog(1, '10:00:00', '/gallery/i/AAAAAAA', 200, $ref, UA_FF, $u)), $own);
   check('statistiche: vista dalla pagina pubblica = in uso; dal pannello e per te = interno', ($ln('https://esempio.test/gallery/p/AAAAAAA')[2] ?? '') === 'pagina'
     && ($ln('https://esempio.test/gallery/')[2] ?? '') === 'interno' && ($ln('https://esempio.test/gallery/p/AAAAAAA', 'admin')[2] ?? '') === 'interno');
+});
+
+/* ======================================================================= */
+group("Token dell'API con permessi", function () use ($C, $WWW) {
+  $new = function (string $name, array $scopes, string $dur = '0'): array {
+    $r = admin_post(['act' => 'token_new', 'name' => $name, 'dur' => $dur] + ids_fields($scopes, 'scope'), 'strumenti');
+    $r = browser_get('/gallery/admin/index.php?v=strumenti');
+    preg_match('~<code class="sharelink">(gal_[A-Za-z0-9_-]{32})</code>~', $r['body'], $m);
+    return [$m[1] ?? '', (int) q1("SELECT MAX(id) FROM api_tokens")];
+  };
+  $api = function (string $tok, string $method, string $path, ?array $post = null): array {
+    $r = req($method, '/gallery/api/' . $path, ['headers' => ["X-Api-Token: $tok"]] + ($post !== null ? ['post' => $post] : []));
+    $r['json'] = json_decode($r['body'], true); return $r;
+  };
+  $send = fn(string $tok, string $f, array $x = []) => $api($tok, 'POST', 'upload.php', ['img' => new CURLFile($f, 'image/png', 'a.png')] + $x);
+  $n = fn() => (int) q1("SELECT COUNT(*) FROM api_tokens WHERE id > 0");
+
+  // --- creazione
+  $n0 = $n();
+  [$up, $upId] = $new('Solo <b>caricare</b>', ['upload']);
+  $v = browser_get('/gallery/admin/index.php?v=strumenti')['body'];
+  check('creato dal pannello e mostrato una volta sola', $up !== '' && !str_contains($v, $up) && str_contains($v, 'Solo &lt;b&gt;caricare') && str_contains($v, '…' . substr($up, -4)));
+  $l = db_bench()->query("SELECT * FROM api_tokens WHERE id=$upId")->fetch();
+  check("  nel database c'è solo l'impronta", $l['hash'] === hash('sha256', $up) && !str_contains(json_encode($l), substr($up, 0, 20)));
+  $n1 = $n(); $new('', ['upload']); $new('x', []); $new('x', ['private']); $new('x', ['inventato']); $new('x', ['upload'], '5');
+  check('senza nome, senza permessi, permesso inventato, durata non ammessa: niente token', $n1 === $n0 + 1 && $n() === $n1);
+  check('senza CSRF: 419', browser_post('/gallery/admin/index.php', ['act' => 'token_new', 'name' => 'x', 'scope[0]' => 'upload', 'dur' => '0'])['code'] === 419 && $n() === $n1);
+  [$rd, $rdId] = $new('Lettura', ['read'], '2592000'); [$ed] = $new('Modifica', ['edit']); [$sh] = $new('Condivide', ['share']);
+  [$all] = $new('Tutto', ['upload', 'read', 'edit', 'share', 'private']); [$upr] = $new('Legge le private', ['read', 'private']);
+  check('modificare e condividere comprendono leggere', q1("SELECT scopes FROM api_tokens WHERE hash=?", [hash('sha256', $ed)]) === 'read,edit' && q1("SELECT scopes FROM api_tokens WHERE hash=?", [hash('sha256', $sh)]) === 'read,share');
+
+  // --- solo caricare
+  $f = make_img('tok1', 333, 222, 'png');
+  $r = $send($up, $f, ['title' => 'Da token', 'folder' => 'Token']); $A = $r['json']['id'] ?? '';
+  check('caricare: 200, con la chiave per cancellarla', $r['code'] === 200 && $A !== '' && isset($r['json']['delete']), substr($r['body'], 0, 120));
+  $r = $send($up, $f);
+  check('  la stessa di nuovo: il link sì, la chiave di cancellazione no', ($r['json']['duplicate'] ?? false) && ($r['json']['id'] ?? '') === $A && isset($r['json']['url']) && !isset($r['json']['delete']));
+  check('  il token principale la riceve ancora', isset($send($C['token'], $f)['json']['delete']));
+  $deny = fn(array $r, string $s) => $r['code'] === 403 && ($r['json']['scope'] ?? '') === $s && !isset($r['json']['image']);
+  check('  non legge, non modifica, non condivide: 403 con il permesso che manca', $deny($api($up, 'GET', 'images.php'), 'read') && $deny($api($up, 'GET', "image.php?c=$A"), 'read')
+    && $deny($api($up, 'POST', "image.php?c=$A", ['action' => 'update', 'title' => 'no']), 'read') && $deny($api($up, 'DELETE', "image.php?c=$A"), 'read') && row($A)['title'] === 'Da token' && row($A)['deleted_at'] === null);
+
+  // --- private e cestino
+  $r = $send($up, $pf = make_img('tok2', 334, 222, 'png'), ['title' => 'Riservatissima', 'private' => '1']); $P = $r['json']['id'] ?? '';
+  check('caricare come privata si può', $r['code'] === 200 && (int) row($P)['private'] === 1);
+  $r = $send($up, $pf);
+  check('  doppione di una privata: né titolo né indirizzi né chiave', $r['code'] === 200 && ($r['json']['id'] ?? '') === $P && !array_intersect(['url', 'title', 'folder', 'delete'], array_keys($r['json'])), $r['body']);
+  $T = $send($up, make_img('tok3', 335, 222, 'png'), ['title' => 'Cestinata'])['json']['id']; $api($all, 'DELETE', "image.php?c=$T");
+  $ids = fn(string $tok, string $q = '') => array_column($api($tok, 'GET', "images.php?per=100&$q")['json']['images'] ?? [], 'id');
+  check('leggere: le pubbliche sì, private e cestino no', in_array($A, $ids($rd, 'folder=Token'), true) && !in_array($P, $ids($rd, 'q=Riservatissima'), true) && $api($rd, 'GET', "image.php?c=$P")['code'] === 404
+    && $api($rd, 'GET', "image.php?c=$T")['code'] === 404 && $deny($api($rd, 'GET', 'images.php?private=1'), 'private') && $deny($api($rd, 'GET', 'images.php?trash=1'), 'edit'));
+  check('  il totale non conta le private', $api($rd, 'GET', 'images.php')['json']['total'] === (int) q1("SELECT COUNT(*) FROM images WHERE private=0 AND deleted_at IS NULL"));
+  $r = $api($rd, 'GET', "image.php?c=$A");
+  check('  il dettaglio non dà chiavi di cancellazione né link a scadenza', $r['code'] === 200 && !isset($r['json']['image']['delete']) && !isset($r['json']['image']['shares']) && isset($r['json']['image']['usage']));
+  check('leggere + private: le vede', in_array($P, $ids($upr, 'q=Riservatissima'), true) && in_array($P, $ids($upr, 'private=1'), true) && $api($upr, 'GET', "image.php?c=$P")['code'] === 200);
+
+  // --- modificare
+  $r = $api($ed, 'POST', "image.php?c=$A", ['action' => 'update', 'title' => 'Cambiato']);
+  check('modificare: titolo cambiato', $r['code'] === 200 && row($A)['title'] === 'Cambiato' && isset($r['json']['image']['delete']));
+  $r = $api($ed, 'POST', "image.php?c=$A", ['action' => 'update', 'title' => 'Ancora', 'private' => '1']);
+  check('  non tocca lo stato di privata, e non lascia a metà', $deny($r, 'private') && row($A)['title'] === 'Cambiato' && (int) row($A)['private'] === 0 && $api($ed, 'POST', "image.php?c=$P", ['action' => 'update', 'private' => '0'])['code'] === 404 && (int) row($P)['private'] === 1);
+  check('  cestina, vede il cestino, ripristina; non carica e non condivide', $api($ed, 'DELETE', "image.php?c=$A")['code'] === 200 && in_array($A, $ids($ed, 'trash=1'), true)
+    && $api($ed, 'POST', "image.php?c=$A", ['action' => 'restore'])['code'] === 200 && row($A)['deleted_at'] === null && $deny($send($ed, $f), 'upload') && $deny($api($ed, 'POST', "image.php?c=$A", ['action' => 'share']), 'share'));
+
+  // --- condividere
+  $r = $api($sh, 'POST', "image.php?c=$A", ['action' => 'share', 'seconds' => '3600']); $st = $r['json']['share']['token'] ?? '';
+  check('condividere: crea, vede e revoca; non modifica', $r['code'] === 201 && in_array($st, array_column($api($sh, 'GET', "image.php?c=$A")['json']['image']['shares'] ?? [], 'token'), true)
+    && $deny($api($sh, 'POST', "image.php?c=$A", ['action' => 'update', 'title' => 'x']), 'edit') && $deny($api($sh, 'DELETE', "image.php?c=$A"), 'edit') && $api($sh, 'POST', "image.php?c=$P", ['action' => 'share'])['code'] === 404
+    && $api($sh, 'POST', "image.php?c=$A", ['action' => 'unshare', 'token' => $st])['code'] === 200);
+
+  // --- uso, scadenza, revoca
+  check('ultimo uso segnato, anche per quello principale', abs(time() - (int) q1("SELECT last_used_at FROM api_tokens WHERE id=?", [$rdId])) < 120 && abs(time() - (int) q1("SELECT last_used_at FROM api_tokens WHERE id=0")) < 120);
+  db_bench()->exec("UPDATE api_tokens SET expires_at=" . (time() - 1) . " WHERE id=$rdId"); $r = $api($rd, 'GET', 'images.php');
+  check('scaduto: 401, e lo dice', $r['code'] === 401 && str_contains($r['json']['error'], 'scaduto'));
+  admin_post(['act' => 'token_revoke', 'id' => (string) $upId], 'strumenti'); $r = $send($up, $f);
+  check('revocato: 401; gli altri continuano', $r['code'] === 401 && str_contains($r['json']['error'], 'revocato') && $api($all, 'GET', 'images.php')['code'] === 200);
+  admin_post(['act' => 'token_revoke', 'id' => '0'], 'strumenti'); $r = browser_get('/gallery/admin/index.php?v=strumenti');
+  check('la riga del token principale non è un token: non si revoca, non apre niente', str_contains($r['body'], 'non trovato') && $api('secret.php', 'GET', 'images.php')['code'] === 401);
+  db_bench()->exec("UPDATE api_tokens SET revoked_at=" . (time() - 31 * 86400) . " WHERE id=$upId"); browser_get('/gallery/admin/index.php');
+  check('revocato da oltre 30 giorni: tolto; resta la riga dell\'ultimo uso', !q1("SELECT 1 FROM api_tokens WHERE id=?", [$upId]) && q1("SELECT 1 FROM api_tokens WHERE id=0"));
+
+  // --- senza token principale
+  $sec = file_get_contents("$WWW/secret.php"); file_put_contents("$WWW/secret.php", str_replace($C['token'], '', $sec));
+  check('senza API_TOKEN i token del pannello funzionano, il vecchio no', $api($all, 'GET', 'images.php')['code'] === 200 && $api($C['token'], 'GET', 'images.php')['code'] === 401 && $api('', 'GET', 'images.php')['code'] === 401);
+  db_bench()->exec("UPDATE api_tokens SET revoked_at=" . time() . " WHERE id > 0 AND revoked_at IS NULL");
+  check('  nessun token attivo: 503, e il pannello permette di crearne', $api($all, 'GET', 'images.php')['code'] === 401 && $api('x', 'GET', 'images.php')['code'] === 503 && str_contains(browser_get('/gallery/admin/index.php?v=strumenti')['body'], 'Crea il token'));
+  file_put_contents("$WWW/secret.php", $sec);
+
+  // --- piccole correzioni
+  check('tempi arrotondati, non troncati', [time_left(time() + 2592000 - 5), time_left(time() + 86400 - 5), time_left(time() + 3600 - 5), time_left(time() + 172800 - 5), time_left(time() - 30), time_left(time() + 604800 - 5)]
+    === ['fra 30 giorni', 'fra 24 ore', 'fra 1 ora', 'fra 2 giorni', 'da 1 min', 'fra 7 giorni']);
+  $v = browser_get('/gallery/admin/index.php?v=album')['body'] . browser_get('/gallery/')['body'];
+  check('«1 immagine», non «1 immagini»', !preg_match('~(?<![0-9.,])1 immagini~', $v) && str_contains($v, '1 immagine'));
 });
 
 /* ======================================================================= */

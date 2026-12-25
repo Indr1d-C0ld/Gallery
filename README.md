@@ -16,7 +16,7 @@ un album si condivide con un link e un'immagine può avere una sua pagina.
 |---|---|
 | `index.php` | galleria: griglia "contact sheet", album (con panoramica e copertine), etichette, ricerca, lightbox, caricamento (più file, incolla, trascina) |
 | `admin/index.php` | pannello: foglio di lavoro a griglia con scheda laterale, azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci, condivisione), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
-| `admin/tools.php` | configurazioni pronte con il token: ShareX (`.sxcu`) e script per Flameshot |
+| `admin/tools.php` | configurazioni pronte, ognuna con un token suo: ShareX (`.sxcu`) e script per Flameshot |
 | `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); dati nascosti tolti, doppioni riconosciuti |
 | `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza |
 | `api/telegram.php` | webhook del bot Telegram: una foto mandata al bot torna indietro come link |
@@ -31,7 +31,7 @@ un album si condivide con un link e un'immagine può avere una sua pagina.
 | `_panel.php` | foglio di lavoro del pannello: tessere, scheda laterale, risposte JSON alle azioni |
 | `_editor.php` | editor della scheda: ritaglio e zone coperte |
 | `_public.php` | link degli album, password, ZIP, pagine pubbliche |
-| `_api.php` / `_telegram.php` | autenticazione e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
+| `_api.php` / `_telegram.php` | token con permessi e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
 | `_migrations.php` | migrazioni dello schema, applicate dall'app alla prima richiesta |
@@ -140,6 +140,29 @@ titolo e testo alternativo. Incollata in una chat o in un social mostra
 l'anteprima. È spenta finché non la si accende, perché chi conosce solo
 `/i/CODICE` non deve poter leggere il titolo. Le private non possono averla.
 
+**Token dell'API.** In Strumenti si crea un token per ogni programma o computer,
+con un nome, i soli permessi che gli servono e una scadenza facoltativa. Se uno
+si perde si revoca quello, e gli altri continuano a funzionare.
+
+| Permesso | Che cosa consente |
+|---|---|
+| caricare | aggiungere immagini |
+| leggere | elenco, ricerca e dettagli delle immagini pubbliche |
+| modificare | titoli, testi, album, etichette, cestino e ripristino (comprende leggere) |
+| condividere | creare, vedere e revocare i link a scadenza (comprende leggere) |
+| private | le azioni permesse valgono anche per le immagini private |
+
+- Il token si vede una volta sola, alla creazione: il database ne conserva solo
+  l'impronta. L'elenco mostra le ultime quattro lettere e l'ultimo uso.
+- Quando un permesso manca, l'API risponde 403 e dice quale in `scope`. Senza
+  «private», quelle immagini risultano inesistenti (404).
+- La chiave di cancellazione (`delete`) arriva solo per ciò che si è appena
+  caricato, o con il permesso di modificare.
+- I file per ShareX e Flameshot nascono con un token nuovo, che può solo
+  caricare.
+- `API_TOKEN` in `secret.php` continua a valere, con tutti i permessi. Il
+  pannello ne mostra l'ultimo uso: quando nessuno lo usa più, si può svuotare.
+
 ## Prove
 
 ```bash
@@ -160,8 +183,9 @@ Per provare codice nuovo sui dati di un'installazione esistente:
   pagine applicative; `uploads/` e `thumbs/` non eseguono PHP.
 - MIME validato via `finfo` (whitelist jpeg/png/gif/webp — niente SVG);
   short-code e chiave di cancellazione random, confronto con `hash_equals`.
-- L'API resta disattivata (503) finché non imposti un token valido in
-  `secret.php`. Il token va **solo** nell'intestazione `X-Api-Token`, mai
+- L'API resta spenta (503) finché non c'è un token: si crea nel pannello,
+  Strumenti, oppure si scrive in `secret.php` (`API_TOKEN`, con tutti i
+  permessi). Il token va **solo** nell'intestazione `X-Api-Token`, mai
   nell'indirizzo (finirebbe nei log). Con la conf installata da
   `apply_root_tasks.sh` i quattro script di `api/` non chiedono la Basic
   Auth: il token è l'unica chiave (per Telegram, il segreto del webhook).
@@ -196,7 +220,8 @@ crontab -e    # utente del gruppo adm, che legge i log di Apache:
 ```
 
 `apply_root_tasks.sh` installa la conf Apache (con backup + `configtest` +
-rollback automatico se fallisce), genera un `API_TOKEN` forte se manca,
+rollback automatico se fallisce), crea `secret.php` con un `API_TOKEN` forte se
+il file manca (se c'è, non lo tocca),
 lancia `migrate.php` come utente web e verifica con `curl` che la galleria
 sia protetta e le immagini pubbliche.
 

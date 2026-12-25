@@ -314,6 +314,9 @@ table.dt img{width:44px;height:44px;object-fit:cover;border:1px solid var(--fram
 /* ---- Private, link a scadenza, strumenti (Tranche 5) ---- */
 .use.priv{color:var(--paper);background:var(--ink);border-color:var(--ink)}
 .snip-private{font-family:var(--mono);font-size:11px;color:var(--muted);line-height:1.5}
+.tokform{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-top:14px}
+.tokform fieldset{border:1px solid var(--edge);border-radius:8px;padding:8px 12px;margin:0;display:flex;flex-direction:column;gap:6px;max-width:100%}
+.tokform fieldset label{display:block}
 .sharebox .sharelink,.sharelink{font-family:var(--mono);font-size:12px;word-break:break-all;background:var(--paper-2);
   padding:2px 6px;border-radius:4px;display:inline-block;margin:4px 0}
 .share-form select{font-size:11px;padding:4px 6px}

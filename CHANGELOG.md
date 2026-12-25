@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-25 (11) — Token dell'API con permessi
+
+**Token.** Nel pannello, Strumenti: un token per ogni programma, con nome,
+permessi (caricare, leggere, modificare, condividere, private), scadenza
+facoltativa, ultimo uso e revoca. Nel database resta solo l'impronta.
+`API_TOKEN` in `secret.php` vale come prima; ora se ne vede l'ultimo uso e si
+può togliere quando non serve più.
+
+**ShareX e Flameshot.** Ogni file scaricato ha un token suo, che può solo
+caricare, invece di quello principale. Quelli già scaricati continuano a
+funzionare.
+
+**Correzioni.**
+- I tempi si arrotondano: un link da 30 giorni appena creato diceva «29 giorni».
+- «1 immagine» al posto di «1 immagini».
+- Il comando suggerito per aggiornare Apache comprende `--host`; senza,
+  `apply_root_tasks.sh` prende il nome del sito da `secret.php`.
+- `apply_root_tasks.sh` riscriveva `secret.php` se `API_TOKEN` era vuoto,
+  perdendo il percorso del database e il bot: ora lascia il file com'è.
+
+**Migrazione 8:** tabella `api_tokens`. La conf di Apache non cambia.
+
+**Banco.** 559 prove.
+
 ## 2026-12-25 (10) — Album condivisi e pagine delle immagini
 
 **Album condivisi.** Un link (`/a/TOKEN`) per far vedere un album a chi non ha

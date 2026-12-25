@@ -216,6 +216,24 @@ function gallery_migrations(): array {
       $pdo->exec("CREATE INDEX IF NOT EXISTS idx_album_links_album ON album_links(album)");
     }],
 
+    /* v8 — token dell'API con nome, permessi e scadenza (_api.php). Si
+     * conserva solo l'impronta SHA-256: il token si vede una volta, alla
+     * creazione. La riga con id 0 non e' un token: segna l'ultimo uso di
+     * quello principale di secret.php, per sapere quando si puo' togliere. */
+    8 => ["token dell'API con permessi", function (PDO $pdo): void {
+      $pdo->exec("CREATE TABLE IF NOT EXISTS api_tokens (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        name         TEXT NOT NULL,
+        hash         TEXT NOT NULL UNIQUE,
+        hint         TEXT NOT NULL,
+        scopes       TEXT NOT NULL,
+        created_at   INTEGER NOT NULL,
+        expires_at   INTEGER,
+        last_used_at INTEGER,
+        revoked_at   INTEGER
+      )");
+    }],
+
   ];
 }
 

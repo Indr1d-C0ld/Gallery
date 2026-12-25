@@ -33,8 +33,12 @@ function upload_done(array $row, bool $duplicate, array $res): void {
   if ($JSON) {
     $out = ['ok' => true, 'duplicate' => $duplicate, 'restored' => $restored, 'location_removed' => $res['location_removed'],
             'metadata_removed' => $res['metadata_removed'],
-            'private' => !empty($row['private'])] + snippet_data($row);
-    if (defined('GALLERY_API_CALL')) {
+            'private' => !empty($row['private'])];
+    // doppione di una privata, con un token che le private non le vede: solo il codice
+    $hidden = defined('GALLERY_API_CALL') && $duplicate && !empty($row['private']) && !api_can('private');
+    $out += $hidden ? ['id' => (string) $row['short']] : snippet_data($row);
+    // la chiave di cancellazione: per ciò che si è appena caricato, o con il permesso di modificare
+    if (defined('GALLERY_API_CALL') && !$hidden && (!$duplicate || api_can('edit'))) {
       $out['delete'] = $BASE_URL . '/delete.php?c=' . $row['short'] . '&k=' . $row['delkey'];
     }
     header('Content-Type: application/json');

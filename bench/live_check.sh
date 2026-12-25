@@ -231,7 +231,8 @@ if [ -f "$APP/_api.php" ]; then
   hdr="$("${CURL[@]}" -o /dev/null -D - "https://$HOST/gallery/api/images.php" 2>/dev/null)"
   c="$(awk 'NR==1{print $2}' <<< "$hdr")"
   if grep -qi '^www-authenticate: *basic' <<< "$hdr"; then
-    warn "API ancora dietro la password di Apache: ShareX, Flameshot e Telegram non funzionano. Una volta: sudo bash $APP/apply_root_tasks.sh --yes"
+    warn "API ancora dietro la password di Apache: ShareX, Flameshot e Telegram non funzionano. Una volta: sudo bash $APP/apply_root_tasks.sh --yes --host $HOST"
+  elif [ "$c" = 503 ]; then ok "/gallery/api/images.php -> 503: API spenta, nessun token"
   elif [ "$c" = 401 ]; then ok "/gallery/api/images.php senza token -> 401 dall'app (basta il token)"
   else err "/gallery/api/images.php senza token -> $c (atteso 401)"; fi
   c="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST -d '{}' "https://$HOST/gallery/api/telegram.php" 2>/dev/null || echo 000)"
@@ -243,7 +244,7 @@ if [ -f "$APP/_public.php" ]; then
     c="$(code "$p")"
     case "$c" in
       404) ok "$p -> 404 dall'app" ;;
-      401) warn "$p -> 401: gli album condivisi non si aprono da fuori. Una volta: sudo bash $APP/apply_root_tasks.sh --yes" ;;
+      401) warn "$p -> 401: gli album condivisi non si aprono da fuori. Una volta: sudo bash $APP/apply_root_tasks.sh --yes --host $HOST" ;;
       *)   err "$p -> $c (atteso 404)" ;;
     esac
   done

@@ -1,19 +1,25 @@
 <?php
 /* Configurazioni pronte per gli screenshot dal desktop (Tranche 5), con il
- * token dell'API gia' dentro: solo per chi e' entrato nel pannello.
- *   tools.php?f=sharex&album=Screenshot      Gallery.sxcu (ShareX, Windows)
- *   tools.php?f=flameshot&album=Screenshot   gallery-screenshot.sh (Flameshot, Linux) */
+ * token dell'API gia' dentro: solo per chi e' entrato nel pannello. Ogni file
+ * ha un token suo, che puo' solo caricare. POST, perche' crea il token:
+ *   f=sharex     album=Screenshot   Gallery.sxcu (ShareX, Windows)
+ *   f=flameshot  album=Screenshot   gallery-screenshot.sh (Flameshot, Linux) */
 require_once __DIR__ . "/../_api.php";
 
 require_login();
-if (!api_token_ok()) { http_response_code(503); exit("API disattivata: manca un API_TOKEN robusto in secret.php\n"); }
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); header('Allow: POST'); exit("si scarica dal pannello, Strumenti\n"); }
+csrf_check();
+$APPS = ['sharex' => 'ShareX', 'flameshot' => 'Flameshot'];
+$app  = post_str('f');
+if (!isset($APPS[$app])) { http_response_code(404); exit("sconosciuto\n"); }
 
-$album = norm_folder(get_str('album', 'Screenshot'));
+$album = norm_folder(post_str('album', 'Screenshot'));
+$token = token_create($APPS[$app] . ($album !== '' ? " · $album" : ''), ['upload'], 0)['token'];
 $up    = $BASE_URL . '/api/upload.php';
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
-switch (get_str('f')) {
+switch ($app) {
   case 'sharex':
     header('Content-Type: application/json; charset=utf-8');
     header('Content-Disposition: attachment; filename="Gallery.sxcu"');
@@ -23,7 +29,7 @@ switch (get_str('f')) {
       'DestinationType' => 'ImageUploader',
       'RequestMethod'   => 'POST',
       'RequestURL'      => $up,
-      'Headers'         => ['X-Api-Token' => (string) $API_TOKEN],
+      'Headers'         => ['X-Api-Token' => $token],
       'Body'            => 'MultipartFormData',
       'Arguments'       => $album !== '' ? ['folder' => $album] : (object) [],
       'FileFormName'    => 'img',
@@ -43,11 +49,11 @@ switch (get_str('f')) {
 #!/usr/bin/env bash
 # Gallery — cattura con Flameshot, carica, link negli appunti.
 # Scaricato dal pannello il {$when}: contiene il token dell'API,
-# tienilo per te (chmod 700). Uso: gallery-screenshot.sh [--full]
+# tienilo per te (chmod 700). Si revoca dal pannello, Strumenti. Uso: gallery-screenshot.sh [--full]
 # Comodo su una scorciatoia di tastiera (es. Stamp).
 set -euo pipefail
 URL={$q($up)}
-TOKEN={$q((string) $API_TOKEN)}
+TOKEN={$q($token)}
 ALBUM={$q($album)}
 
 tmp="\$(mktemp --suffix=.png)"
@@ -74,5 +80,3 @@ echo "\$link"
 SH;
     exit;
 }
-http_response_code(404);
-echo "sconosciuto\n";

@@ -25,7 +25,7 @@ set -euo pipefail
 ASSUME_YES=0
 SKIP_APACHE=0
 SKIP_VERIFY=0
-HOST="tuo-dominio.tld"
+HOST=""                       # senza --host: il primo di ALLOWED_HOSTS in secret.php
 WEB_USER="www-data"
 WEB_GROUP="www-data"
 
@@ -58,6 +58,8 @@ DB_PATH="$(php -r '
   echo (is_array($s) && !empty($s["DB_PATH"])) ? $s["DB_PATH"] : $d . "/gallery.db";
 ' "$SECRET_FILE" 2>/dev/null)"
 [ -n "$DB_PATH" ] || DB_PATH="$GALLERY_DIR/gallery.db"
+[ -n "$HOST" ] || HOST="$(php -r '$s = @include $argv[1]; echo is_array($s) ? (string) ($s["ALLOWED_HOSTS"][0] ?? "") : "";' "$SECRET_FILE" 2>/dev/null || true)"
+[ -n "$HOST" ] || HOST="tuo-dominio.tld"
 
 c_ok(){   printf '  \033[32m✓\033[0m %s\n' "$*"; }
 c_info(){ printf '  \033[36m·\033[0m %s\n' "$*"; }
@@ -173,6 +175,10 @@ if [ -f "$SECRET_FILE" ]; then
 fi
 if [ "$have_token" -eq 1 ]; then
   c_ok "secret.php già presente con un token valido — lasciato invariato"
+elif [ -f "$SECRET_FILE" ]; then
+  # senza token principale si usano quelli del pannello; riscrivere il file
+  # cancellerebbe DB_PATH, ALLOWED_HOSTS e il bot
+  c_ok "secret.php presente senza API_TOKEN — lasciato invariato (i token si creano nel pannello, Strumenti)"
 else
   NEWTOK="$(php -r 'echo bin2hex(random_bytes(24));')"
   ( umask 027; cat > "$SECRET_FILE" <<PHP

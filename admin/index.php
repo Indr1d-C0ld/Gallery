@@ -218,6 +218,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $done = share_revoke(post_str('token'));
     flash($done ? "Link revocato: da adesso risponde 404" : "Link non trovato o già revocato", $done);
 
+  } elseif ($act === 'token_new') {
+    $t = token_create(post_str('name'), post_list('scope'), (int) post_str('dur', '-1'));
+    if ($t) $_SESSION['new_token'] = $t;
+    else flash("Token non creato: servono un nome, almeno un permesso e una durata valida", false);
+
+  } elseif ($act === 'token_revoke') {
+    $done = token_revoke((int) post_str('id'));
+    flash($done ? "Token revocato: da adesso l'API lo rifiuta" : "Token non trovato o già revocato", $done);
+
   } elseif ($act === 'tg_webhook') {
     $on = post_str('on') === '1';
     $r = $on ? tg_call('setWebhook', ['url' => tg_webhook_url(), 'secret_token' => tg_secret(),
@@ -238,7 +247,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   }
 
   // le azioni sul bot tornano alla sua scheda (il codice compare li')
-  back($keep, str_starts_with($act, 'tg_') ? '#telegram' : '');
+  back($keep, str_starts_with($act, 'tg_') ? '#telegram' : (str_starts_with($act, 'token_') ? '#token' : ''));
 }
 
 /* =====================  GET  ===================== */
@@ -263,12 +272,14 @@ $auto = purge_trash(time() - TRASH_DAYS * 86400, array_map('strval', array_keys(
 purge_previous(time() - TRASH_DAYS * 86400);   // versioni di prima delle immagini sostituite
 shares_purge(30);                 // link scaduti o revocati da oltre 30 giorni
 album_links_purge(30);
+tokens_purge(30);
 $flash  = $_SESSION['flash'] ?? '';
 $hold   = $_SESSION['hold'] ?? null;
 $shared = $_SESSION['shared'] ?? null;
 $tgCode = $_SESSION['tg_code'] ?? null;
+$newToken = $_SESSION['new_token'] ?? null;      // in chiaro una volta sola: nel database c'è solo l'impronta
 $newAlbumLink = isset($_SESSION['album_shared']) ? album_link((string) $_SESSION['album_shared']) : null;
-unset($_SESSION['flash'], $_SESSION['hold'], $_SESSION['shared'], $_SESSION['tg_code'], $_SESSION['album_shared']);
+unset($_SESSION['flash'], $_SESSION['hold'], $_SESSION['shared'], $_SESSION['tg_code'], $_SESSION['album_shared'], $_SESSION['new_token']);
 if ($auto) $flash = trim($flash . " · Eliminate definitivamente: " . imgs($auto, 'rimasta', 'rimaste') . " nel cestino oltre " . TRASH_DAYS . " giorni", ' ·');
 
 $q    = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub(get_str('q'), 'UTF-8'))), 0, 80);
@@ -287,7 +298,7 @@ if ($view === '' || $view === 'cestino') {
   if ($view === '' && $uso === 'alt') $opt['noalt']  = true;
   $res = gallery_search($opt);
   $rows = $res['rows']; $total = $res['total']; $page = $res['page']; $pages = $res['pages'];
-  $sub = $view === 'cestino' ? "$total nel cestino" : "$total immagini";
+  $sub = $view === 'cestino' ? "$total nel cestino" : n_images($total);
   $inUse = $view === 'cestino' ? in_use_notes(array_column($rows, 'short'), ['richiesta', 'richieste']) : [];
 } elseif ($view === 'album') {
   $sub = count($albumNames) . ' album';
@@ -399,7 +410,7 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
 
 <?php if (($view === 'album' || $view === 'link') && !public_paths_open()): ?>
 <div class="warnbox">Apache chiede ancora la password sugli album condivisi (<code>/gallery/a/</code>) e sulle pagine delle immagini
-  (<code>/gallery/p/</code>): chi riceve il link non riesce ad aprirlo. Una volta, da root: <code>sudo bash <?= h(dirname(__DIR__)) ?>/apply_root_tasks.sh --yes</code></div>
+  (<code>/gallery/p/</code>): chi riceve il link non riesce ad aprirlo. Una volta, da root: <code><?= h(root_command()) ?></code></div>
 <?php endif; ?>
 
 <?php if ($view === '' || $view === 'cruscotto'): /* stato delle statistiche d'uso */ ?>
@@ -480,7 +491,7 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
   <?php if ($stats['ok']): ?>Quelle ancora richieste da pagine, app o servizi non vengono eliminate in automatico.<?php endif; ?></p>
 <?php if ($ntrash):
   $busyAll = in_use_notes(db()->query("SELECT short FROM images WHERE deleted_at IS NOT NULL")->fetchAll(PDO::FETCH_COLUMN), ['richiesta', 'richieste']);
-  $msgAll = "Eliminare definitivamente tutte le $ntrash immagini del cestino? Non si torna indietro.";
+  $msgAll = "Svuotare il cestino (" . n_images($ntrash) . ")? L'eliminazione è definitiva: non si torna indietro.";
   if ($busyAll) $msgAll .= "\n\nAttenzione, " . (count($busyAll) === 1 ? "una è ancora richiesta" : count($busyAll) . " sono ancora richieste") . ":\n"
     . implode("\n", array_map(fn($s, $t) => "• $s: $t", array_keys(array_slice($busyAll, 0, 8, true)), array_slice($busyAll, 0, 8, true))) . (count($busyAll) > 8 ? "\n…" : ''); ?>
 <form method="post" data-confirm="<?= h($msgAll) ?>">
@@ -573,7 +584,7 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
   <section class="card wide">
     <h2>In breve</h2>
     <div class="kpis">
-      <div class="kpi"><b><?= (int) $vis['n'] ?></b><span>immagini · <?= mb((int) $vis['b']) ?> di originali</span></div>
+      <div class="kpi"><b><?= (int) $vis['n'] ?></b><span><?= (int) $vis['n'] === 1 ? 'immagine' : 'immagini' ?> · <?= mb((int) $vis['b']) ?> di originali</span></div>
       <div class="kpi"><b><?= mb($thumbB + $derivB) ?></b><span>miniature (<?= mb($thumbB) ?>) e <?= $derivN ?> versioni ridotte (<?= mb($derivB) ?>)</span></div>
       <div class="kpi"><b><?= (int) $tr['n'] ?></b><span>nel cestino<?= $tr['n'] ? ' · ' . mb((int) $tr['b']) : '' ?></span></div>
       <?php if ($stats['ok']): ?>
@@ -684,13 +695,13 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
     <?php if (!$months): ?><p class="note">Nessuna immagine.</p><?php else: $mmax = max(1, max(array_column($months, 'n'))); ?>
     <div class="cols" role="img" aria-label="Immagini caricate per mese">
       <?php foreach ($months as $m => $c): ?>
-        <span class="<?= $c['n'] ? '' : 'zero' ?>" style="height:<?= pct($c['n'], $mmax) ?>" title="<?= h(date('m/Y', strtotime("$m-01")) . ': ' . $c['n'] . ' immagini, ' . mb($c['b'])) ?>"></span>
+        <span class="<?= $c['n'] ? '' : 'zero' ?>" style="height:<?= pct($c['n'], $mmax) ?>" title="<?= h(date('m/Y', strtotime("$m-01")) . ': ' . n_images((int) $c['n']) . ', ' . mb($c['b'])) ?>"></span>
       <?php endforeach; ?>
     </div>
     <div class="cols-x"><span><?= h(date('m/Y', strtotime(array_key_first($months) . '-01'))) ?></span><span><?= h(date('m/Y')) ?></span></div>
     <table class="dt" style="margin-top:12px">
       <?php foreach (array_slice(array_filter(array_reverse($months, true), fn($c) => $c['n'] > 0), 0, 6, true) as $m => $c): ?>
-      <tr><td><?= h(date('m/Y', strtotime("$m-01"))) ?></td><td class="num"><?= $c['n'] === 1 ? '1 immagine' : $c['n'] . ' immagini' ?></td><td class="num"><?= mb($c['b']) ?></td></tr>
+      <tr><td><?= h(date('m/Y', strtotime("$m-01"))) ?></td><td class="num"><?= n_images((int) $c['n']) ?></td><td class="num"><?= mb($c['b']) ?></td></tr>
       <?php endforeach; ?>
     </table>
     <?php endif; ?>
@@ -742,7 +753,9 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
 <?php endif; ?>
 
 <?php elseif ($view === 'strumenti'): /* ===================== STRUMENTI ===================== */
-  $apiOk  = api_token_ok();
+  $apiOk  = api_enabled();
+  $tokens = token_list();
+  $master = master_token_used();
   $apache = api_apache_state();
   $tgOn   = tg_enabled();
   $me = $tgOn ? tg_call('getMe', [], 5) : [];
@@ -754,35 +767,73 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
   <section class="card wide">
     <h2>API</h2>
     <?php if (!$apiOk): ?>
-      <div class="warnbox">API disattivata: in <code>secret.php</code> manca un <code>API_TOKEN</code> robusto
-        (<code>php -r 'echo bin2hex(random_bytes(24));'</code>).</div>
+      <p class="note">L'API è spenta: si accende creando un token qui sotto.</p>
     <?php elseif ($apache === 'basic'): ?>
       <div class="warnbox">Apache chiede ancora la password su <code>/gallery/api/</code>: ShareX, Flameshot e Telegram non
-        possono usare il solo token. Una volta, da root: <code>sudo bash <?= h(dirname(__DIR__)) ?>/apply_root_tasks.sh --yes</code></div>
+        possono usare il solo token. Una volta, da root: <code><?= h(root_command()) ?></code></div>
     <?php elseif ($apache === 'token'): ?>
       <p class="note">✓ L'API risponde con il solo token, senza password di Apache.</p>
     <?php else: ?>
       <p class="note">Non sono riuscito a verificare come Apache tratta <code>/gallery/api/</code> (controllo dal server verso se stesso).</p>
     <?php endif; ?>
-    <p class="note">Il token va nell'intestazione <code>X-Api-Token</code>, mai nell'indirizzo (finirebbe nei log). È in
-      <code>secret.php</code>; i file scaricati qui sotto lo contengono già: trattali come una password.</p>
+    <p class="note">Il token va nell'intestazione <code>X-Api-Token</code>, mai nell'indirizzo (finirebbe nei log).
+      Ogni token fa solo ciò che gli permetti: per il resto l'API risponde 403.</p>
     <div class="tbl-scroll"><table class="dt">
-      <tr><th>Richiesta</th><th>Cosa fa</th></tr>
-      <tr><td><code>POST <?= h($B) ?>/api/upload.php</code></td><td>carica: campo <code>img</code>; facoltativi <code>folder</code>, <code>title</code>, <code>alt</code>, <code>private=1</code></td></tr>
-      <tr><td><code>GET <?= h($B) ?>/api/images.php?q=&amp;folder=&amp;tag=&amp;page=&amp;per=</code></td><td>elenco e ricerca (stessa sintassi della galleria); <code>trash=1</code> il cestino, <code>private=1</code> le private</td></tr>
-      <tr><td><code>GET <?= h($B) ?>/api/image.php?c=CODICE</code></td><td>dettaglio: etichette, uso negli ultimi <?= USAGE_DAYS ?> giorni, link a scadenza</td></tr>
-      <tr><td><code>POST …/api/image.php?c=CODICE</code> <code>action=update</code></td><td><code>title</code>, <code>alt</code>, <code>folder</code>, <code>tags</code>, <code>private</code></td></tr>
-      <tr><td><code>DELETE …/api/image.php?c=CODICE</code></td><td>nel cestino; se è in uso risponde 409, <code>force=1</code> per farlo comunque. <code>action=restore</code> la ripristina</td></tr>
-      <tr><td><code>POST …/api/image.php?c=CODICE</code> <code>action=share</code></td><td>link a scadenza: <code>seconds</code> (da 60 secondi a 90 giorni); <code>action=unshare</code> + <code>token</code> lo revoca</td></tr>
+      <tr><th>Richiesta</th><th>Cosa fa</th><th>Permesso</th></tr>
+      <tr><td><code>POST <?= h($B) ?>/api/upload.php</code></td><td>carica: campo <code>img</code>; facoltativi <code>folder</code>, <code>title</code>, <code>alt</code>, <code>private=1</code></td><td>caricare</td></tr>
+      <tr><td><code>GET <?= h($B) ?>/api/images.php?q=&amp;folder=&amp;tag=&amp;page=&amp;per=</code></td><td>elenco e ricerca (stessa sintassi della galleria); <code>trash=1</code> il cestino, <code>private=1</code> le private</td><td>leggere; il cestino con modificare</td></tr>
+      <tr><td><code>GET <?= h($B) ?>/api/image.php?c=CODICE</code></td><td>dettaglio: etichette, uso negli ultimi <?= USAGE_DAYS ?> giorni, link a scadenza</td><td>leggere; i link con condividere</td></tr>
+      <tr><td><code>POST …/api/image.php?c=CODICE</code> <code>action=update</code></td><td><code>title</code>, <code>alt</code>, <code>folder</code>, <code>tags</code>, <code>private</code></td><td>modificare</td></tr>
+      <tr><td><code>DELETE …/api/image.php?c=CODICE</code></td><td>nel cestino; se è in uso risponde 409, <code>force=1</code> per farlo comunque. <code>action=restore</code> la ripristina</td><td>modificare</td></tr>
+      <tr><td><code>POST …/api/image.php?c=CODICE</code> <code>action=share</code></td><td>link a scadenza: <code>seconds</code> (da 60 secondi a 90 giorni); <code>action=unshare</code> + <code>token</code> lo revoca</td><td>condividere</td></tr>
     </table></div>
     <pre class="code">curl -H "X-Api-Token: $TOKEN" -F img=@foto.jpg -F folder=Blog <?= h($B) ?>/api/upload.php
 curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
   </section>
 
+  <section class="card wide" id="token">
+    <h2>Token dell'API</h2>
+    <?php if ($newToken): ?>
+    <div class="flash sharebox">Token «<?= h($newToken['name']) ?>» creato. Copialo adesso: non si potrà più rileggere.<br>
+      <code class="sharelink"><?= h($newToken['token']) ?></code>
+      <button type="button" class="ghost" data-copy="<?= h($newToken['token']) ?>">copia</button></div>
+    <?php endif; ?>
+    <p class="note">Uno per ogni programma o computer: se uno si perde, si revoca quello e gli altri continuano a funzionare.</p>
+    <?php if ($tokens || api_token_ok()): ?>
+    <div class="tbl-scroll"><table class="ws">
+      <tr><th>Token</th><th>Permessi</th><th>Validità</th><th>Ultimo uso</th><th>Azioni</th></tr>
+      <?php if (api_token_ok()): ?>
+      <tr><td><b>Principale</b><br><span style="color:var(--muted)">scritto in <code>secret.php</code></span></td><td>tutti</td><td>senza scadenza</td>
+        <td><?= $master ? h(date('d/m/Y H:i', $master)) : 'mai, da quando si registra' ?></td>
+        <td><span class="note">Quando nessun programma lo usa più, svuota <code>API_TOKEN</code> in <code>secret.php</code>.</span></td></tr>
+      <?php endif; ?>
+      <?php foreach ($tokens as $t): $on = $t['state'] === 'attivo'; ?>
+      <tr><td><b><?= h($t['name']) ?></b><br><span style="color:var(--muted)"><code>…<?= h($t['hint']) ?></code> · creato il <?= h(date('d/m/Y', (int) $t['created_at'])) ?></span></td>
+        <td><?= h(implode(', ', array_map(fn($s) => API_SCOPES[$s][0], $t['scopes']))) ?></td>
+        <td><span class="use <?= $on ? 'on' : 'off' ?>"><?= h($t['state']) ?></span><br><?= $t['expires_at'] === null ? 'senza scadenza' : ((int) $t['expires_at'] > time() ? 'scade ' : 'scaduto ') . h(time_left((int) $t['expires_at'])) ?></td>
+        <td><?= $t['last_used_at'] ? h(date('d/m/Y H:i', (int) $t['last_used_at'])) : 'mai' ?></td>
+        <td><?php if ($on): ?><form method="post" data-confirm="Revocare il token «<?= h($t['name']) ?>»? Il programma che lo usa smetterà di funzionare."><?= csrf_field() ?>
+          <input type="hidden" name="act" value="token_revoke"><input type="hidden" name="id" value="<?= (int) $t['id'] ?>">
+          <button type="submit" class="danger">Revoca</button></form><?php endif; ?></td></tr>
+      <?php endforeach; ?>
+    </table></div>
+    <?php endif; ?>
+    <form method="post" class="tokform"><?= csrf_field() ?>
+      <input type="hidden" name="act" value="token_new">
+      <label>Nuovo token: nome <input type="text" name="name" maxlength="60" required placeholder="es. portatile, blog"></label>
+      <fieldset><legend>Permessi</legend>
+        <?php foreach (API_SCOPES as $k => [$label, $what]): ?>
+        <label><input type="checkbox" name="scope[]" value="<?= h($k) ?>"<?= $k === 'upload' ? ' checked' : '' ?>> <b><?= h($label) ?></b> <span class="note"><?= h($what) ?></span></label>
+        <?php endforeach; ?>
+      </fieldset>
+      <label>durata <select name="dur"><?php foreach (TOKEN_DURATIONS as $s => $l): ?><option value="<?= $s ?>"<?= $s === 0 ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?></select></label>
+      <button type="submit">Crea il token</button>
+    </form>
+  </section>
+
   <section class="card">
     <h2>Screenshot dal desktop</h2>
-    <?php if (!$apiOk): ?><p class="note">Servono un token API (vedi sopra).</p><?php else: ?>
-    <form method="get" action="tools.php" class="mini" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <form method="post" action="tools.php" class="mini" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><?= csrf_field() ?>
       <label class="note" style="margin:0">album <input type="text" name="album" value="Screenshot" list="albums" style="width:140px"></label>
       <button type="submit" name="f" value="sharex">ShareX (.sxcu)</button>
       <button type="submit" name="f" value="flameshot">Flameshot (script)</button>
@@ -792,7 +843,8 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
     <p class="note"><b>Flameshot</b> (Linux): <code>chmod 700 gallery-screenshot.sh</code> e assegnalo a una scorciatoia (es. Stamp).
       Selezioni l'area, il link finisce negli appunti (<code>wl-copy</code>, <code>xclip</code> o <code>xsel</code>);
       <code>--full</code> cattura tutto lo schermo.</p>
-    <?php endif; ?>
+    <p class="note">Ogni file scaricato contiene un token nuovo, che può solo caricare: trattalo come una password. Compare fra i
+      token ricaricando la pagina, e da lì si revoca.</p>
   </section>
 
   <section class="card" id="telegram">
@@ -863,7 +915,7 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
   $imgs->execute([$a['name']]); ?>
 <tr>
   <td><?php if ($cov): ?><img class="cover-thumb" src="<?= htmlspecialchars(ui_thumb_url($cov)) ?>" alt=""><?php endif; ?></td>
-  <td><b><?= $nm ?></b><br><span style="color:var(--muted)"><?= (int) $a['n'] ?> immagini</span><br>
+  <td><b><?= $nm ?></b><br><span style="color:var(--muted)"><?= n_images((int) $a['n']) ?></span><br>
       <a href="<?= htmlspecialchars($B . '/?f=' . rawurlencode($a['name'])) ?>">↗ in galleria</a></td>
   <td>
     <form method="post" class="mini">

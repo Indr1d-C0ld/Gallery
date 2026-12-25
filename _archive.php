@@ -550,12 +550,15 @@ function shares_purge(int $days = 30): int {
   return $q->rowCount();
 }
 
+function n_images(int $n): string { return $n === 1 ? '1 immagine' : "$n immagini"; }
+
 /* "fra 3 ore", "fra 2 giorni", "scaduto da 5 minuti" */
 function time_left(int $ts): string {
   $d = $ts - time();
-  $a = abs($d);
-  if ($a < 3600)        $t = max(1, intdiv($a, 60)) . ' min';
-  elseif ($a < 172800)  $t = intdiv($a, 3600) === 1 ? '1 ora' : intdiv($a, 3600) . ' ore';
-  else                  $t = intdiv($a, 86400) . ' giorni';
+  // arrotondato, non troncato: un link da 30 giorni appena creato dice 30
+  $m = max(1, (int) round(abs($d) / 60)); $h = (int) round($m / 60);
+  if ($m < 60)     $t = "$m min";
+  elseif ($h < 48) $t = $h === 1 ? '1 ora' : "$h ore";
+  else             $t = (int) round($m / 1440) . ' giorni';
   return $d > 0 ? "fra $t" : "da $t";
 }

@@ -147,7 +147,7 @@ theme_head('Gallery', $view === 'album'
       src="<?= htmlspecialchars(ui_thumb_url($cov)) ?>"<?= ui_srcset($cov) ?>><?php endif; ?>
     <span class="cap">
       <span class="ttl"><?= htmlspecialchars($al['name']) ?></span>
-      <span class="dim"><?= (int) $al['n'] ?> immagini</span>
+      <span class="dim"><?= n_images((int) $al['n']) ?></span>
       <?php if ($al['description'] !== ''): ?><span class="desc"><?= htmlspecialchars(mb_strimwidth($al['description'], 0, 140, '…')) ?></span><?php endif; ?>
     </span>
   </a>

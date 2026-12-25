@@ -4,7 +4,7 @@
  * ancora in uso (statistiche dai log) risponde 409 senza force=1: e'
  * l'avviso del pannello, per i programmi. */
 require_once __DIR__ . "/../_api.php";
-api_auth();
+api_auth('read');
 
 $short = preg_replace('~[^A-Za-z0-9_-]~', '', get_str('c') !== '' ? get_str('c') : post_str('c'));
 $r = $short !== '' ? api_find($short) : null;
@@ -13,6 +13,8 @@ if (!$r) api_fail(404, 'immagine non trovata');
 $method = $_SERVER['REQUEST_METHOD'];
 $act    = $method === 'GET' ? 'get' : ($method === 'DELETE' ? 'trash' : post_str('action'));
 $force  = get_str('force') === '1' || post_str('force') === '1';
+if (in_array($act, ['update', 'trash', 'restore'], true)) api_need('edit');
+if (in_array($act, ['share', 'unshare'], true)) api_need('share');
 $busy   = fn() => $force ? [] : in_use_notes([$short]);
 
 switch ($act) {
@@ -23,6 +25,7 @@ switch ($act) {
     $set = []; $args = [];
     foreach (['title', 'alt'] as $k) if (array_key_exists($k, $_POST)) { $set[] = "$k=?"; $args[] = post_str($k) !== '' ? post_str($k) : null; }
     if (array_key_exists('folder', $_POST)) { $set[] = "folder=?"; $args[] = norm_folder(post_str('folder')); }
+    if (array_key_exists('private', $_POST)) api_need('private');
     $priv = array_key_exists('private', $_POST) ? post_str('private') === '1' : null;
     if ($priv === true && empty($r['private']) && ($n = $busy())) {
       api_fail(409, "immagine in uso: renderla privata rompe i link pubblici (force=1 per farlo comunque)", ['in_use' => reset($n)]);

@@ -86,7 +86,7 @@ require_once __DIR__ . '/_theme.php';
 $per = 60; $page = get_int('p', 1, 1, 100000); $total = count($images);
 $from = page_offset($page, $total, $per); $pages = max(1, (int) ceil($total / $per));
 $desc = trim((string) ($meta['description'] ?? ''));
-$n    = $total === 1 ? '1 immagine' : "$total immagini";
+$n    = n_images($total);
 $mb   = $bytes >= 1048576 ? number_format($bytes / 1048576, $bytes >= 10485760 ? 0 : 1, ',', '.') . ' MB' : max(1, round($bytes / 1024)) . ' KB';
 public_headers();
 theme_head($link['album'], $n . ($link['expires_at'] !== null ? ' · fino al ' . date('d/m/Y H:i', (int) $link['expires_at']) : ''), 'public',
