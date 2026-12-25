@@ -17,6 +17,7 @@
  *    diventa definitiva (alla prima apertura del pannello admin).
  * ========================================================================= */
 require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/_images.php';     // file di un'immagine e delle sue versioni
 
 const TRASH_DAYS = 30;
 const TAG_MAX_LEN = 40;
@@ -251,6 +252,14 @@ function restore_images(array $shorts): int {
   return $q->rowCount();
 }
 
+/* Via l'immagine e, se era stata sostituita, anche la versione di prima. */
+function purge_one(string $short): bool {
+  $prev = image_previous($short);
+  if (!delete_image($short)) return false;             // la riga di image_previous se ne va da sola
+  if ($prev) remove_files($prev['filename']);
+  return true;
+}
+
 /* Eliminazione definitiva di immagini GIA' nel cestino (mai di quelle
  * visibili: si passa sempre dal cestino). */
 function purge_images(array $shorts): int {
@@ -259,7 +268,7 @@ function purge_images(array $shorts): int {
   $q = db()->prepare("SELECT short FROM images WHERE deleted_at IS NOT NULL AND short IN (" . in_list($shorts) . ")");
   $q->execute($shorts);
   $n = 0;
-  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $s) $n += (int) delete_image($s);
+  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $s) $n += (int) purge_one($s);
   if ($n) tags_purge_orphans();
   return $n;
 }
@@ -273,13 +282,96 @@ function purge_trash(?int $olderThan = null, array $keep = []): int {
   $q->execute($olderThan !== null ? [$olderThan] : []);
   $keep = array_flip(array_map('strval', $keep));
   $n = 0;
-  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $s) if (!isset($keep[$s])) $n += (int) delete_image($s);
+  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $s) if (!isset($keep[$s])) $n += (int) purge_one($s);
   if ($n) tags_purge_orphans();
   return $n;
 }
 
 function trash_count(): int {
   return (int) db()->query("SELECT COUNT(*) FROM images WHERE deleted_at IS NOT NULL")->fetchColumn();
+}
+
+/* ---------------------------------------------------------------------------
+ * Versione precedente di un'immagine sostituita (replace_image, _ingest.php)
+ * ------------------------------------------------------------------------- */
+
+const VERSION_FIELDS = ['filename', 'mime', 'size', 'width', 'height', 'sha256'];
+
+function image_previous(string $short): ?array {
+  $q = db()->prepare("SELECT p.* FROM image_previous p JOIN images i ON i.id = p.image_id WHERE i.short=?");
+  $q->execute([$short]);
+  return $q->fetch() ?: null;
+}
+
+/* Originale, miniatura e versioni ridotte di un file. */
+function remove_files(string $filename): void {
+  @unlink(upload_path($filename));
+  @unlink(thumb_path($filename));
+  remove_derived($filename);
+}
+
+/* Mette $new come file dell'immagine e conserva quello attuale come versione
+ * precedente. $expect: il file che ci si aspetta di trovare; se nel frattempo
+ * e' cambiato (due sostituzioni insieme) non si tocca nulla. Restituisce il
+ * nome del file che era la versione precedente e che ora non serve a nessuno. */
+function swap_version(int $id, string $expect, array $new): ?string {
+  $pdo = db();
+  $pdo->exec('BEGIN IMMEDIATE');
+  try {
+    $q = $pdo->prepare("SELECT " . implode(',', VERSION_FIELDS) . " FROM images WHERE id=?");
+    $q->execute([$id]);
+    $cur = $q->fetch();
+    if (!$cur || $cur['filename'] !== $expect) throw new RuntimeException("l'immagine e' cambiata nel frattempo");
+    $q = $pdo->prepare("SELECT filename FROM image_previous WHERE image_id=?");
+    $q->execute([$id]);
+    $old = $q->fetchColumn();
+    $pdo->prepare("INSERT OR REPLACE INTO image_previous(image_id, " . implode(',', VERSION_FIELDS) . ", replaced_at) VALUES(?,?,?,?,?,?,?,?)")
+        ->execute(array_merge([$id], array_values($cur), [time()]));
+    $pdo->prepare("UPDATE images SET " . implode(',', array_map(fn($f) => "$f=?", VERSION_FIELDS)) . " WHERE id=?")
+        ->execute(array_merge(array_map(fn($f) => $new[$f], VERSION_FIELDS), [$id]));
+    $pdo->exec('COMMIT');
+  } catch (Throwable $e) {
+    $pdo->exec('ROLLBACK');
+    throw $e;
+  }
+  return $old === false || $old === $new['filename'] ? null : (string) $old;
+}
+
+/* Rimette la versione precedente; quella attuale prende il suo posto, quindi
+ * si puo' tornare avanti allo stesso modo. */
+function restore_previous(string $short): bool {
+  $q = db()->prepare("SELECT id, filename FROM images WHERE short=? AND deleted_at IS NULL");
+  $q->execute([$short]);
+  $cur = $q->fetch(); $prev = image_previous($short);
+  if (!$cur || !$prev || !is_file(upload_path($prev['filename']))) return false;
+  try {
+    swap_version((int) $cur['id'], $cur['filename'], $prev);
+    return true;
+  } catch (Throwable $e) {
+    error_log("gallery: ritorno alla versione precedente di $short non riuscito — " . $e->getMessage());
+    return false;
+  }
+}
+
+/* Elimina subito la versione precedente (per esempio perche' mostrava
+ * qualcosa che non doveva). */
+function drop_previous(string $short): bool {
+  if (!$prev = image_previous($short)) return false;
+  $q = db()->prepare("DELETE FROM image_previous WHERE image_id=? AND filename=?");
+  $q->execute([$prev['image_id'], $prev['filename']]);
+  if (!$q->rowCount()) return false;
+  remove_files($prev['filename']);
+  return true;
+}
+
+/* Via le versioni precedenti piu' vecchie di TRASH_DAYS giorni (all'apertura
+ * del pannello, come il cestino). */
+function purge_previous(int $olderThan): int {
+  $q = db()->prepare("SELECT i.short FROM image_previous p JOIN images i ON i.id = p.image_id WHERE p.replaced_at < ?");
+  $q->execute([$olderThan]);
+  $n = 0;
+  foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $s) $n += (int) drop_previous((string) $s);
+  return $n;
 }
 
 /* ---------------------------------------------------------------------------
@@ -330,7 +422,8 @@ function search_term(string $col, string $v, bool $fts): array {
 /* Opzioni: q (testo), folder (null = tutti gli album, '' = senza album),
  * tag, page, per, trash (true = solo il cestino), only / except (liste di
  * codici: solo questi / tutti tranne questi; per il filtro sull'uso),
- * private (true = solo le private, false = solo le pubbliche).
+ * private (true = solo le private, false = solo le pubbliche),
+ * noalt (true = solo quelle senza testo alternativo).
  * Risultato: rows (con 'tags'), total, page (corretta), pages, fts. */
 function gallery_search(array $o): array {
   $q     = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub((string) ($o['q'] ?? ''), 'UTF-8'))), 0, 120);
@@ -358,6 +451,7 @@ function gallery_search(array $o): array {
   if (isset($o['only']))   { $where[] = "i.short IN (SELECT value FROM json_each(?))";     $args[] = json_encode(array_values((array) $o['only'])); }
   if (isset($o['except'])) { $where[] = "i.short NOT IN (SELECT value FROM json_each(?))"; $args[] = json_encode(array_values((array) $o['except'])); }
   if (isset($o['private'])) $where[] = $o['private'] ? 'i.private = 1' : 'i.private = 0';
+  if (!empty($o['noalt'])) $where[] = "TRIM(COALESCE(i.alt,'')) = ''";
   $w = implode(' AND ', $where);
 
   $cnt = db()->prepare("SELECT COUNT(*) FROM $from WHERE $w");

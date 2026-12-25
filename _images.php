@@ -558,11 +558,26 @@ function public_urls(string $short): array {
   return ['url' => $BASE_URL . '/i/' . $short, 'thumb' => $BASE_URL . '/t/' . $short];
 }
 
+/* Un'immagine sostituita mantiene codice e link ma cambia file:
+ * CODICE.png -> CODICE.r1766650000.png (vedi replace_image in _ingest.php).
+ * Il numero sta nel nome, cosi' miniature, versioni ridotte ed ETag della
+ * vecchia e della nuova non si confondono mai. 0 = mai sostituita. */
+function image_rev(string $filename): int {
+  return preg_match('~\.r(\d+)\.[a-z]+$~', $filename, $m) ? (int) $m[1] : 0;
+}
+
+/* Versione da mettere negli indirizzi (?v=) di originale e versioni ridotte:
+ * quella della pipeline, piu' quella del file se l'immagine e' stata sostituita. */
+function image_version(string $filename): string {
+  $rev = image_rev($filename);
+  return IMAGE_PIPELINE . ($rev ? ".$rev" : '');
+}
+
 /* Versione della miniatura: cambia quando la si rigenera, cosi' l'indirizzo
  * negli snippet cambia e non resta in cache per un anno. */
-function thumb_version(string $filename): int {
-  $t = thumb_path($filename);
-  return is_file($t) ? (int) filemtime($t) : 0;
+function thumb_version(string $filename): string {
+  $t = thumb_path($filename); $rev = image_rev($filename);
+  return (is_file($t) ? (int) filemtime($t) : 0) . ($rev ? ".$rev" : '');
 }
 
 /* Dati da cui nascono gli snippet (URL, Markdown, BBCode, HTML, Hugo...).
@@ -579,7 +594,7 @@ function snippet_data(array $r): array {
     'alt'    => (string) ($r['alt'] ?? ''),
     'folder' => (string) ($r['folder'] ?? ''),
     'sizes'  => derived_widths_for((int) ($r['width'] ?? 0), (string) ($r['mime'] ?? '')),
-    'pv'     => IMAGE_PIPELINE,
+    'pv'     => image_rev((string) ($r['filename'] ?? '')) ? image_version((string) $r['filename']) : IMAGE_PIPELINE,
   ];
 }
 
@@ -620,13 +635,14 @@ function ui_srcset(array $r, int $box = 290): string {
   $w = (int) $r['width']; $h = max(1, (int) $r['height']);
   $ws = derived_widths_for($w, (string) $r['mime']);
   if (!$ws) return '';
-  $u = $BASE_URL . '/' . (ui_hidden($r) ? 'view.php' : 'i.php') . '?c=' . $r['short'] . '&v=' . IMAGE_PIPELINE . '&w=';
+  $u = $BASE_URL . '/' . (ui_hidden($r) ? 'view.php' : 'i.php') . '?c=' . $r['short'] . '&v=' . image_version((string) $r['filename']) . '&w=';
   $set = implode(', ', array_map(fn($x) => $u . $x . ' ' . $x . 'w', $ws));
   return ' srcset="' . htmlspecialchars($set, ENT_QUOTES) . '" sizes="' . (int) ceil($box * max(1, $w / $h)) . 'px"';
 }
 function ui_full_url(array $r): string {
   global $BASE_URL;
-  return ui_hidden($r) ? $BASE_URL . '/view.php?c=' . $r['short'] : $BASE_URL . '/i/' . $r['short'];
+  $v = image_rev((string) $r['filename']) ? 'v=' . image_version((string) $r['filename']) : '';
+  return ui_hidden($r) ? $BASE_URL . '/view.php?c=' . $r['short'] . ($v ? "&$v" : '') : $BASE_URL . '/i/' . $r['short'] . ($v ? "?$v" : '');
 }
 
 /* ---------------------------------------------------------------------------
@@ -634,8 +650,8 @@ function ui_full_url(array $r): string {
  * ------------------------------------------------------------------------- */
 
 /* Manda l'immagine $r (filename, mime, width) e termina la richiesta.
- * $cache: 'public' (i.php: originale immutabile, miniature e ridotte
- * immutabili solo con ?v=), 'private' (view.php, dietro login), oppure un
+ * $cache: 'public' (i.php: immutabile solo con la ?v= giusta, altrimenti un
+ * giorno), 'private' (view.php, dietro login), oppure un
  * intero: i secondi che restano a un link a scadenza (nessuna cache oltre). */
 function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): void {
   global $USE_THUMBS;
@@ -685,12 +701,14 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
     // endpoint pubblico per hotlink: consente l'embed cross-origin
     header("Cross-Origin-Resource-Policy: cross-origin");
     header("Access-Control-Allow-Origin: *");
-    // L'originale non cambia mai per un dato codice: un anno, immutabile.
-    // Miniature e versioni ridotte si possono rigenerare: immutabili solo se
-    // l'indirizzo porta una versione (?v=), altrimenti un giorno. Il ripiego
-    // sull'originale al posto di una versione ridotta: un minuto.
+    // Un'immagine si puo' sostituire senza cambiare link, e miniature e
+    // versioni ridotte si rigenerano: un anno solo se l'indirizzo porta la
+    // versione attuale (?v=), altrimenti un giorno, poi il browser chiede
+    // conferma (304 se non e' cambiata). Il ripiego sull'originale al posto
+    // di una versione ridotta: un minuto.
+    $current = $wantThumb ? thumb_version($fname) : image_version($fname);
     if ($fallback) header("Cache-Control: public, max-age=60");
-    elseif (($serve_path === $full_path && $dw === 0) || get_str('v') !== '') header("Cache-Control: public, max-age=31536000, immutable");
+    elseif (get_str('v') === $current) header("Cache-Control: public, max-age=31536000, immutable");
     else header("Cache-Control: public, max-age=86400");
   } elseif ($cache === 'private') {
     header("Cross-Origin-Resource-Policy: same-origin");

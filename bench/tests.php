@@ -719,9 +719,11 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
 
   // h) cache: immutabile solo cio' che non puo' cambiare o porta una versione
   $cc = fn(string $p) => req('GET', $p)['h']['cache-control'] ?? '';
-  check('cache: originale /i/ immutabile', str_contains($cc("/gallery/i/$big"), 'immutable'));
+  check('cache: originale /i/ un giorno (si puo\' sostituire), con la ?v= giusta immutabile, con una sbagliata no',
+    $cc("/gallery/i/$big") === 'public, max-age=86400' && str_contains($cc("/gallery/i/$big?v=" . image_version($fn)), 'immutable')
+    && $cc("/gallery/i/$big?v=9") === 'public, max-age=86400');
   check('cache: /t/ senza versione un giorno, con ?v= immutabile',
-    $cc("/gallery/t/$big") === 'public, max-age=86400' && str_contains($cc("/gallery/t/$big?v=123"), 'immutable'));
+    $cc("/gallery/t/$big") === 'public, max-age=86400' && str_contains($cc("/gallery/t/$big?v=" . filemtime("$WWW/thumbs/$fn")), 'immutable'));
   check('cache: ?w= senza versione un giorno, con &v= immutabile',
     $cc("/gallery/i/$big?w=640") === 'public, max-age=86400' && str_contains($cc("/gallery/i/$big?w=640&v=1"), 'immutable'));
 
@@ -1092,8 +1094,8 @@ group('Statistiche d\'uso: job notturno, cruscotto, avviso prima di eliminare', 
   $mai = page_ids('/gallery/admin/index.php?uso=mai');
   check('  filtro «mai viste»: c\'è quella vista solo dalla galleria, non quella usata', in_array($Cc, $mai, true) && !in_array($A, $mai, true));
   check('  l\'immagine vista solo dalla galleria è segnata «mai vista»',
-    (bool) preg_match('~<code>' . preg_quote($Cc, '~') . '</code><br>\s*<span style="color:var\(--muted\)">[^<]*</span>\s*<br><span class="use off"~', $adm()));
-  check('  il pulsante Cestina chiede conferma con l\'uso', str_contains($ws, 'data-confirm="«' . $A . '» è ancora in uso: 25 viste') && str_contains($ws, 'data-in-use="25 viste'));
+    (bool) preg_match('~id="img-' . preg_quote($Cc, '~') . '"(?:(?!</article>).)*class="use off"~s', $adm()));
+  check('  il pulsante Cestina della scheda chiede conferma con l\'uso', str_contains($adm("scheda=$A"), 'data-confirm="«' . $A . '» è ancora in uso: 25 viste') && str_contains($ws, 'data-in-use="25 viste'));
 
   // --- avviso prima di eliminare, anche senza JavaScript
   admin_post(['act' => 'delete', 'short' => $A]);
@@ -1272,7 +1274,7 @@ group('API completa, immagini private, link a scadenza', function () use (&$firs
   [, $j] = upload_json(make_img('priv5', 333, 222, 'png'), 'image/png', ['folder' => 'Banco', 'private' => '1']);
   $P = $j['id'] ?? '';
   check('caricata come privata: JSON lo dice, /i/ 404', $P !== '' && ($j['private'] ?? null) === true && (int) row($P)['private'] === 1 && req('GET', "/gallery/i/$P")['code'] === 404);
-  $ws = $adm('q=' . rawurlencode("id:$P"));
+  $ws = $adm('q=' . rawurlencode("id:$P") . "&scheda=$P");
   check('foglio di lavoro: «privata», provino da view.php, nessuno snippet pubblico',
     str_contains($ws, 'class="use priv"') && str_contains($ws, "view.php?c=$P&amp;thumb=1") && str_contains($ws, 'data-private="' . $P . '"')
     && !str_contains($ws, '&quot;id&quot;:&quot;' . $P . '&quot;') && str_contains($ws, 'Rendi pubblica'));
@@ -1608,8 +1610,124 @@ group('Nomi accentati, ricerca, conferme, griglia', function () use ($C, $WWW, $
 });
 
 /* ======================================================================= */
+group('Pannello: griglia, scheda, sostituzione a link invariato', function () use ($C, $WWW, $TMP) {
+  $adm  = '/gallery/admin/index.php';
+  $post = fn(array $f, string $qs = '') => browser_post_json($adm . $qs, ['csrf' => csrf()] + $f);
+  $noise = function (string $name, int $w, int $h, int $seed) use ($TMP): string {       // dettaglio: le ridotte convengono
+    $im = imagecreatetruecolor($w, $h); mt_srand($seed);
+    for ($i = 0; $i < 30000; $i++) imagefilledrectangle($im, $x = mt_rand(0, $w), $y = mt_rand(0, $h), $x + 3, $y + 3, mt_rand(0, 0xFFFFFF));
+    imagejpeg($im, "$TMP/$name.jpg", 90);
+    return "$TMP/$name.jpg";
+  };
+  [, $j] = upload_json($noise('pan1', 900, 600, 1), 'image/jpeg', ['folder' => 'Pannello', 'title' => 'Prima "<b>']);
+  $S = $j['id'] ?? '';
+  [, $j] = upload_json($noise('pan2', 700, 500, 2), 'image/jpeg', ['folder' => 'Pannello', 'alt' => 'c\'è']);
+  $T = $j['id'] ?? '';
+
+  // --- scheda e griglia
+  $r = browser_get("$adm?scheda=$S&parte=1");
+  check('scheda da sola: 200, solo il suo HTML, con i dati protetti', $r['code'] === 200 && !str_contains($r['body'], '<html') && str_contains($r['body'], "data-sheet=\"$S\"")
+    && str_contains($r['body'], 'Prima &quot;&lt;b&gt;') && !str_contains($r['body'], '<b>'));
+  check('  codice inesistente: 404', browser_get("$adm?scheda=nonesiste&parte=1")['code'] === 404);
+  check('  senza login: 401', req('GET', "$adm?scheda=$S&parte=1")['code'] === 401);
+  $r = browser_get("$adm?scheda=$S");
+  check('scheda dentro la pagina (senza JavaScript): griglia e moduli insieme', $r['code'] === 200 && str_contains($r['body'], "id=\"img-$T\"") && str_contains($r['body'], 'name="act" value="meta"'));
+  check('  parametri ostili: 200', browser_get("$adm?scheda[]=x&uso[]=alt")['code'] === 200 && browser_get("$adm?scheda=" . rawurlencode("'\"><script>"))['code'] === 200);
+  $al = page_ids("$adm?uso=alt&q=folder:Pannello");
+  check('filtro «senza alt»: solo quella che non ce l\'ha', $al === [$S], json_encode($al));
+
+  // --- salvataggio senza ricaricare
+  $r = $post(['act' => 'meta', 'short' => $S, 'title' => 'Nuovo', 'alt' => "riga uno\r\n  riga due", 'folder' => 'Pannello', 'tags' => 'x, y'], "?uso=alt&scheda=$S");
+  $k = $r['json'];
+  check('salva in JSON: 200, messaggio, tessera e scheda aggiornate', $r['code'] === 200 && ($k['ok'] ?? null) === true && str_contains($k['message'], "Salvata: $S")
+    && str_contains($k['cards'][$S] ?? '', 'Nuovo') && !str_contains($k['cards'][$S], 'senza alt') && str_contains($k['sheet'], 'riga uno riga due'), substr($r['body'], 0, 300));
+  check('  scritto davvero, a capo compresi in una riga', row($S)['alt'] === 'riga uno riga due' && row($S)['title'] === 'Nuovo');
+  check('  il conteggio «senza alt» e\' quello vero', ($k['counts']['noalt'] ?? -1) === (int) q1("SELECT COUNT(*) FROM images WHERE deleted_at IS NULL AND TRIM(COALESCE(alt,''))=''"));
+  check('  il messaggio non ricompare nella pagina', !str_contains(browser_get($adm)['body'], 'class="flash toast"'));
+  $r = browser_post_json($adm, ['csrf' => 'x', 'act' => 'meta', 'short' => $S, 'title' => 'no']);
+  check('  CSRF errato: 419, nulla cambia', $r['code'] === 419 && row($S)['title'] === 'Nuovo');
+  $r = $post(['act' => 'meta', 'short' => 'nonesiste', 'title' => 'x']);
+  check('  immagine inesistente: ok=false', $r['code'] === 422 && ($r['json']['ok'] ?? null) === false);
+  $r = $post(['act' => 'delete', 'short' => $T]);
+  check('cestina in JSON: segnata come tolta', ($r['json']['gone'] ?? null) === [$T] && ($r['json']['counts']['cestino'] ?? 0) === trash_count_bench());
+  $r = $post(['act' => 'restore'] + ids_fields([$T]));
+  check('  annulla: torna, con la sua tessera', isset($r['json']['cards'][$T]) && row($T)['deleted_at'] === null);
+  $r = $post(['act' => 'bulk', 'op' => 'tag', 'value' => 'insieme'] + ids_fields([$S, $T]));
+  check('azione su piu\' immagini in JSON: tutte le tessere', count($r['json']['cards'] ?? []) === 2);
+  $r = $post(['act' => 'share', 'short' => $S, 'dur' => '3600']);
+  check('link a scadenza in JSON: nella scheda', str_contains($r['json']['sheet'] ?? '', 'class="sharelink"'));
+  preg_match('~/gallery/i/([A-Za-z0-9_-]{22})<~', $r['json']['sheet'] ?? '', $mm); $tok = $mm[1] ?? 'x';
+
+  // --- sostituzione
+  $before = row($S); $url = "/gallery/i/$S";
+  $old = req('GET', $url); req('GET', "$url?w=480"); $tOld = snips(browser_get("$adm?q=id:$S")['body'])[0];
+  $put = fn(string $s, string $file, string $mime = 'image/jpeg') => $post(['act' => 'replace', 'short' => $s, 'img' => new CURLFile($file, $mime, basename($file))]);
+  $new = $noise('pan3', 1000, 400, 3);
+  $r = $put($S, $new); $a = row($S); $now = req('GET', $url);
+  check('sostituisci: stesso link, immagine nuova', ($r['json']['ok'] ?? null) === true && $now['code'] === 200 && $now['body'] === file_get_contents("$WWW/uploads/{$a['filename']}")
+    && $now['body'] !== $old['body'] && getimagesizefromstring($now['body'])[0] === 1000, substr($r['body'], 0, 300));
+  check('  ETag diverso, misure peso e impronta aggiornati', $now['h']['etag'] !== $old['h']['etag'] && [(int) $a['width'], (int) $a['height'], (int) $a['size']] === [1000, 400, strlen($now['body'])] && $a['sha256'] === hash('sha256', $now['body']));
+  check('  titolo, testo, album, etichette, data e chiave restano', [$a['title'], $a['alt'], $a['folder'], $a['created_at'], $a['delkey']] === [$before['title'], $before['alt'], $before['folder'], $before['created_at'], $before['delkey']]
+    && str_contains($r['json']['sheet'], 'insieme, x, y'));
+  check('  avvisa che le misure sono cambiate', str_contains($r['json']['message'] ?? '', 'misure diverse'));
+  $d = getimagesizefromstring(req('GET', "$url?w=480")['body']);
+  check('  versione ridotta e miniatura della nuova', [$d[0], $d[1]] === [480, 192] && getimagesizefromstring(req('GET', "/gallery/t/$S")['body'])[1] === 128);
+  $tNew = snips(browser_get("$adm?q=id:$S")['body'])[0];
+  check('  snippet: stesso URL, versioni nuove', $tNew['url'] === $tOld['url'] && $tNew['thumb'] !== $tOld['thumb'] && $tNew['pv'] !== $tOld['pv']);
+  $cc = req('GET', "$url?v=" . $tOld['pv'])['h']['cache-control'];
+  check('  con la versione vecchia nell\'indirizzo niente cache di un anno', !str_contains($cc, 'immutable') && str_contains(req('GET', "$url?v=" . $tNew['pv'])['h']['cache-control'], 'immutable'), $cc);
+  check('  il link a scadenza gia\' dato mostra la nuova', req('GET', "/gallery/i/$tok")['body'] === $now['body']);
+  check('  si trova ancora per codice', page_ids("$adm?q=id:$S") === [$S]);
+  check('  la versione di prima e\' conservata, non pubblica', is_file("$WWW/uploads/{$before['filename']}") && str_contains($r['json']['sheet'], 'Versione precedente'));
+
+  $r = $put($S, $new);
+  check('stessa immagine: rifiutata, nulla cambia', ($r['json']['ok'] ?? null) === false && row($S)['filename'] === $a['filename']);
+  file_put_contents("$TMP/finta.jpg", '<?php echo 1;');
+  $r = $put($S, "$TMP/finta.jpg");
+  check('file che non e\' un\'immagine: rifiutato, nulla cambia', ($r['json']['ok'] ?? null) === false && row($S)['filename'] === $a['filename'] && req('GET', $url)['body'] === $now['body']);
+  $r = $post(['act' => 'replace', 'short' => $S]);
+  check('nessun file: lo dice', ($r['json']['ok'] ?? null) === false && str_contains($r['json']['message'] ?? '', 'scegli'));
+  $big = "$TMP/enorme.jpg"; file_put_contents($big, str_repeat('x', 21 * 1024 * 1024));
+  $r = $put($S, $big);
+  check('oltre il limite del server: lo dice, nulla cambia', ($r['json']['ok'] ?? null) === false && str_contains($r['json']['message'] ?? '', 'grande') && row($S)['filename'] === $a['filename'], substr($r['body'], 0, 200));
+  @unlink($big);
+
+  $r = $post(['act' => 'version_restore', 'short' => $S]);
+  check('rimetti la precedente: di nuovo quella di prima, identica', ($r['json']['ok'] ?? null) === true && req('GET', $url)['body'] === $old['body'] && row($S)['filename'] === $before['filename']);
+  check('  e quella tolta diventa la precedente', q1("SELECT filename FROM image_previous WHERE image_id=?", [$a['id']]) === $a['filename']);
+  file_put_contents("$TMP/gps_new.jpg", fx_jpeg(640, 480, 6, true, false));
+  $r = $put($S, "$TMP/gps_new.jpg"); $c2 = row($S);
+  check('sostituita con una foto con posizione e ruotata: ripulita, misure girate', ($r['json']['ok'] ?? null) === true && !has_location("$WWW/uploads/{$c2['filename']}", 'image/jpeg') && [(int) $c2['width'], (int) $c2['height']] === [480, 640], substr($r['body'], 0, 200));
+  check('  si conserva una sola versione: i file della seconda sono spariti', !is_file("$WWW/uploads/{$a['filename']}") && !is_file("$WWW/thumbs/{$a['filename']}") && !glob("$WWW/thumbs/{$a['filename']}.w*"));
+  imagepng(imagecreatetruecolor(300, 200), "$TMP/altra.png");
+  $r = $put($S, "$TMP/altra.png", 'image/png');
+  check('sostituita con un altro formato: tipo e nome giusti', row($S)['mime'] === 'image/png' && str_ends_with(row($S)['filename'], '.png') && req('GET', $url)['h']['content-type'] === 'image/png');
+  $r = $post(['act' => 'version_drop', 'short' => $S]);
+  check('elimina la precedente: file e riga via, l\'attuale resta', ($r['json']['ok'] ?? null) === true && !is_file("$WWW/uploads/{$c2['filename']}") && !str_contains($r['json']['sheet'], 'Versione precedente') && req('GET', $url)['code'] === 200);
+  check('  e non si puo\' piu\' rimettere', ($post(['act' => 'version_restore', 'short' => $S])['json']['ok'] ?? null) === false);
+
+  // --- scadenza e cestino portano via anche la precedente
+  $put($S, $new); $p1 = q1("SELECT filename FROM image_previous WHERE image_id=?", [$a['id']]);
+  db_bench()->prepare("UPDATE image_previous SET replaced_at=? WHERE image_id=?")->execute([time() - 31 * 86400, $a['id']]);
+  browser_get($adm);
+  check('dopo 30 giorni la precedente se ne va da sola', $p1 && !is_file("$WWW/uploads/$p1") && !q1("SELECT 1 FROM image_previous WHERE image_id=?", [$a['id']]));
+  $put($S, $noise('pan4', 500, 500, 4)); $cur = row($S)['filename']; $p2 = q1("SELECT filename FROM image_previous WHERE image_id=?", [$a['id']]);
+  $post(['act' => 'delete', 'short' => $S]);
+  check('nel cestino non si sostituisce', ($put($S, $new)['json']['ok'] ?? null) === false && row($S)['filename'] === $cur);
+  admin_post(['act' => 'purge', 'short' => $S], 'cestino');
+  check('eliminata per sempre: via tutte e due le versioni', row($S) === null && $p2 && !is_file("$WWW/uploads/$cur") && !is_file("$WWW/uploads/$p2") && !glob("$WWW/thumbs/$S.*"), json_encode(glob("$WWW/*/$S.*")));
+
+  // --- senza JavaScript
+  $r = browser_post("$adm?scheda=$T", ['csrf' => csrf(), 'act' => 'replace', 'short' => $T, 'img' => new CURLFile($new, 'image/jpeg', 'n.jpg')]);
+  check('sostituisci senza JavaScript: ritorno alla scheda, con la conferma', $r['code'] === 303 && str_contains($r['h']['location'], "scheda=$T") && str_contains(browser_get($adm)['body'], "Sostituita: $T"), $r['h']['location'] ?? '');
+  check('nessun file temporaneo o orfano', !glob("$WWW/thumbs/*.tmp-*") && !glob("$WWW/uploads/*.clean*"));
+});
+
+/* ======================================================================= */
 group('Log degli errori PHP', function () use (&$live_shorts, &$first, &$uploaded, &$n_img, &$copy_migrated, $C, $WWW, $TMP, $EXPECT) {
   $log = log_since(0);
+  // il file oltre post_max_size lo mandano apposta le prove del pannello
+  $log = preg_replace('~^.*POST Content-Length of \d+ bytes exceeds the limit.*$~m', '', $log);
   preg_match_all('~^.*PHP (Warning|Notice|Deprecated|Fatal error|Parse error).*$~m', $log, $m);
   check('nessun warning, notice o errore fatale', !$m[0], implode(' | ', array_slice($m[0], 0, 3)));
   $migr = substr_count($log, 'schema portato alla versione');

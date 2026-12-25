@@ -6,6 +6,8 @@ require_once __DIR__ . "/../_archive.php";
 require_once __DIR__ . "/../_stats.php";
 require_once __DIR__ . "/../_api.php";
 require_once __DIR__ . "/../_telegram.php";
+require_once __DIR__ . "/../_ingest.php";
+require_once __DIR__ . "/../_panel.php";
 
 require_login();
 csrf_token();
@@ -17,10 +19,13 @@ $VIEWS = ['' => 'Foglio di lavoro', 'album' => 'Album', 'etichette' => 'Etichett
 $view  = get_str('v');
 if (!isset($VIEWS[$view])) $view = '';
 
-function flash(string $msg): void { $_SESSION['flash'] = $msg; }
+/* Esito di un'azione; $ok = false se non e' andata a buon fine. */
+function flash(string $msg, bool $ok = true): void { $_SESSION['flash'] = $msg; $GLOBALS['ACTION_OK'] = $ok; }
 /* "1 immagine spostata" / "3 immagini spostate" */
 function imgs(int $n, string $one, string $many): string { return $n === 1 ? "1 immagine $one" : "$n immagini $many"; }
+/* Fine di un'azione: ritorno alla pagina, o risposta JSON per la scheda. */
 function back(array $keep, string $anchor = ''): void {
+  if (wants_json()) panel_reply($keep, $GLOBALS['ACTION_OK'] ?? true);
   header("Location: index.php?" . http_build_query(array_filter($keep, fn($v) => $v !== '' && $v !== null)) . $anchor, true, 303);
   exit;
 }
@@ -40,10 +45,16 @@ function hold_if_in_use(array $shorts, array $fields, string $button, array $wor
 }
 
 $keep = ['v' => $view, 'q' => get_str('q'), 'tag' => get_str('tag'), 'uso' => get_str('uso'),
-         'p' => get_int('p', 1, 1, 100000) > 1 ? get_int('p', 1, 1, 100000) : ''];
+         'p' => get_int('p', 1, 1, 100000) > 1 ? get_int('p', 1, 1, 100000) : '',
+         'scheda' => $view === '' ? preg_replace('~[^A-Za-z0-9_-]~', '', get_str('scheda')) : ''];
 
 /* =====================  POST: azioni  ===================== */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+  // oltre post_max_size PHP scarta tutto, token compreso: meglio dire perche'
+  if (!$_POST && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+    flash("File troppo grande per il server (al massimo " . ini_get('post_max_size') . "): niente è cambiato", false);
+    back($keep);
+  }
   csrf_check();
   $act   = post_str('act');
   $short = post_str('short');
@@ -54,27 +65,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $q->execute([$short]);
     if ($id = $q->fetchColumn()) {
       db()->prepare("UPDATE images SET title=?, alt=?, folder=? WHERE id=?")
-          ->execute([post_str('title'), post_str('alt'), norm_folder(post_str('folder')), $id]);
+          ->execute([post_str('title'), trim(preg_replace('~\s*\R\s*~u', ' ', mb_scrub(post_str('alt'), 'UTF-8'))), norm_folder(post_str('folder')), $id]);
       if (array_key_exists('tags', $_POST)) image_set_tags((int) $id, parse_tags(post_str('tags')));
       flash("Salvata: $short");
       back($keep, '#img-' . rawurlencode($short));
     }
-    flash("Immagine non trovata: niente da salvare");
+    flash("Immagine non trovata: niente da salvare", false);
 
   } elseif ($act === 'delete') {                  // nel cestino, non definitivo
     if (hold_if_in_use([$short], ['act' => 'delete', 'short' => $short], 'Sposta comunque nel cestino')) back($keep);
     $n = trash_images([$short]);
-    flash($n ? "Spostata nel cestino: $short (ripristinabile per " . TRASH_DAYS . " giorni)" : "Nessuna immagine spostata");
+    flash($n ? "Spostata nel cestino: $short (ripristinabile per " . TRASH_DAYS . " giorni)" : "Nessuna immagine spostata", $n > 0);
 
   } elseif ($act === 'retthumb') {
     $q = db()->prepare("SELECT filename,mime FROM images WHERE short=?");
     $q->execute([$short]);
     if ($r = $q->fetch()) {
-      flash(make_thumb(upload_path($r['filename']), thumb_path($r['filename']), $r['mime'])
-        ? "Miniatura rigenerata: $short" : "Miniatura non rigenerata: $short (dettagli nel log degli errori)");
+      $done = make_thumb(upload_path($r['filename']), thumb_path($r['filename']), $r['mime']);
+      clearstatcache();
+      flash($done ? "Miniatura rigenerata: $short" : "Miniatura non rigenerata: $short (dettagli nel log degli errori)", $done);
       back($keep, '#img-' . rawurlencode($short));
     }
-    flash("Immagine non trovata");
+    flash("Immagine non trovata", false);
+
+  } elseif ($act === 'replace') {                 // nuovo file, stesso link
+    $f = $_FILES['img'] ?? null;
+    $err = is_array($f) && is_int($f['error'] ?? null) ? $f['error'] : UPLOAD_ERR_NO_FILE;
+    if ($err !== UPLOAD_ERR_OK) {
+      flash("Non sostituita: " . match ($err) {
+        UPLOAD_ERR_NO_FILE => "scegli prima un file",
+        UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => "file troppo grande (al massimo " . ini_get('upload_max_filesize') . ")",
+        default => "il file non è arrivato per intero, riprova (errore $err)",
+      }, false);
+    } else {
+      $res = replace_image($short, (string) $f['tmp_name']);
+      if ($res['ok']) flash("Sostituita: $short, il link è lo stesso" . ($res['location_removed'] ? " · posizione tolta" : '')
+        . ($res['resized'] ? " · misure diverse da prima: dove è incollata con larghezza e altezza fisse può apparire deformata" : ''));
+      else flash("Non sostituita: " . $res['error'], false);
+    }
+    back($keep, '#img-' . rawurlencode($short));
+
+  } elseif ($act === 'version_restore') {
+    $done = restore_previous($short);
+    flash($done ? "Rimessa la versione precedente di $short" : "Versione precedente non trovata: niente è cambiato", $done);
+    back($keep, '#img-' . rawurlencode($short));
+
+  } elseif ($act === 'version_drop') {
+    $done = drop_previous($short);
+    flash($done ? "Versione precedente di $short eliminata per sempre" : "Nessuna versione precedente da eliminare", $done);
+    back($keep, '#img-' . rawurlencode($short));
 
   } elseif ($act === 'bulk') {
     $ids = post_list('ids');
@@ -99,7 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $n = set_private($ids, true); flash(imgs($n, 'resa privata', 'rese private')); break;
       case 'public':
         $n = set_private($ids, false); flash(imgs($n, 'resa pubblica', 'rese pubbliche')); break;
-      default:      flash("Azione sconosciuta");
+      default:      flash("Azione sconosciuta", false);
     }
 
   } elseif ($act === 'restore') {
@@ -138,10 +177,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   } elseif ($act === 'share') {
     $sec = (int) post_str('dur');
     $s = isset(SHARE_DURATIONS[$sec]) ? share_create($short, $sec) : null;
-    if ($s) $_SESSION['shared'] = $s; else flash("Link non creato (immagine nel cestino o durata non valida)");
+    if ($s) { $_SESSION['shared'] = $s; if (wants_json()) flash("Link creato: è qui nella scheda, da copiare"); }
+    else flash("Link non creato (immagine nel cestino o durata non valida)", false);
 
   } elseif ($act === 'share_revoke') {
-    flash(share_revoke(post_str('token')) ? "Link revocato: da adesso risponde 404" : "Link non trovato o già revocato");
+    $done = share_revoke(post_str('token'));
+    flash($done ? "Link revocato: da adesso risponde 404" : "Link non trovato o già revocato", $done);
 
   } elseif ($act === 'tg_webhook') {
     $on = post_str('on') === '1';
@@ -167,15 +208,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 /* =====================  GET  ===================== */
-$stats  = stats_state();
-$use30  = $stats['ok'] ? usage_by_image(USAGE_DAYS) : [];      // in uso: pagine, app, servizi negli ultimi 30 giorni
-$useAll = $stats['ok'] ? usage_by_image(null) : [];            // da quando ci sono le statistiche
-$since  = $stats['since'] ? date('d/m/Y', strtotime($stats['since'])) : '';
+$ctx = panel_ctx($keep);
+['stats' => $stats, 'use30' => $use30, 'useAll' => $useAll, 'since' => $since] = $ctx;
+
+/* La scheda aperta: da sola (la chiede il JavaScript) o dentro la pagina */
+$sheet = null;
+if ($keep['scheda'] !== '') {
+  $sheet = gallery_search(['only' => [$keep['scheda']], 'per' => 1])['rows'][0] ?? null;
+  if (get_str('parte') === '1') {
+    header('Cache-Control: no-store');
+    if (!$sheet) http_response_code(404); else echo panel_sheet($sheet, $ctx);
+    exit;
+  }
+}
 
 // cestino: oltre TRASH_DAYS giorni l'eliminazione diventa definitiva, tranne
 // per le immagini ancora richieste (un post che le mostra rotte): restano
 // finche' non le elimini tu, segnalate nel cestino
 $auto = purge_trash(time() - TRASH_DAYS * 86400, array_map('strval', array_keys($use30)));
+purge_previous(time() - TRASH_DAYS * 86400);   // versioni di prima delle immagini sostituite
 shares_purge(30);                 // link scaduti o revocati da oltre 30 giorni
 $flash  = $_SESSION['flash'] ?? '';
 $hold   = $_SESSION['hold'] ?? null;
@@ -186,7 +237,7 @@ if ($auto) $flash = trim($flash . " · Eliminate definitivamente: " . imgs($auto
 
 $q    = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub(get_str('q'), 'UTF-8'))), 0, 80);
 $tag  = norm_tag(get_str('tag'));
-$uso  = $stats['ok'] && in_array(get_str('uso'), ['in', 'mai'], true) ? get_str('uso') : '';
+$uso  = get_str('uso') === 'alt' || ($stats['ok'] && in_array(get_str('uso'), ['in', 'mai'], true)) ? get_str('uso') : '';
 $page = get_int('p', 1, 1, 100000);
 $B    = $BASE_URL;
 $ntrash = trash_count();
@@ -197,10 +248,11 @@ if ($view === '' || $view === 'cestino') {
   $opt = ['q' => $q, 'tag' => $tag, 'page' => $page, 'per' => 40, 'trash' => $view === 'cestino'];
   if ($view === '' && $uso === 'in')  $opt['only']   = array_map('strval', array_keys($use30));
   if ($view === '' && $uso === 'mai') $opt['except'] = array_map('strval', array_keys($useAll));
+  if ($view === '' && $uso === 'alt') $opt['noalt']  = true;
   $res = gallery_search($opt);
   $rows = $res['rows']; $total = $res['total']; $page = $res['page']; $pages = $res['pages'];
   $sub = $view === 'cestino' ? "$total nel cestino" : "$total immagini";
-  $inUse = in_use_notes(array_column($rows, 'short'), $view === 'cestino' ? ['richiesta', 'richieste'] : ['vista', 'viste']);
+  $inUse = $view === 'cestino' ? in_use_notes(array_column($rows, 'short'), ['richiesta', 'richieste']) : [];
 } elseif ($view === 'album') {
   $sub = count($albumNames) . ' album';
 } elseif ($view === 'cruscotto') {
@@ -229,25 +281,13 @@ function mb(int|float $bytes): string {
 }
 function pct(int|float $n, int|float $max): string { return $max > 0 ? round(100 * $n / $max, 1) . '%' : '0%'; }
 
-/* Uso di un'immagine, sotto il codice nel foglio di lavoro */
-function use_badge(string $short, array $use30, array $useAll, string $since): string {
-  if (!empty($use30[$short])) {
-    $u = $use30[$short];
-    return '<span class="use on" title="' . h(usage_text($u, USAGE_DAYS, ['vista', 'viste'], 6)) . '">' . $u['n'] . ($u['n'] === 1 ? ' vista' : ' viste') . ' · ' . USAGE_DAYS . ' g</span>';
-  }
-  if (!empty($useAll[$short])) {
-    return '<span class="use" title="' . h(usage_text($useAll[$short], null, ['vista', 'viste'], 6)) . '">ultima vista ' . h(date('d/m/Y', strtotime($useAll[$short]['last']))) . '</span>';
-  }
-  return '<span class="use off" title="Nessuna vista da pagine, app o servizi dal ' . h($since) . ', da quando ci sono le statistiche">mai vista</span>';
-}
-
 theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
 ?>
 
 <nav class="tabs adminnav">
   <?php foreach ($VIEWS as $k => $label): ?>
     <a class="tab <?= $view === $k ? 'on' : '' ?>" href="<?= view_url(['v' => $k]) ?>"><?= htmlspecialchars($label) ?><?php
-      if ($k === 'cestino' && $ntrash): ?><span class="n"><?= $ntrash ?></span><?php endif; ?></a>
+      if ($k === 'cestino'): ?><span class="n" data-count="cestino"<?= $ntrash ? '' : ' hidden' ?>><?= $ntrash ?></span><?php endif; ?></a>
   <?php endforeach; ?>
 </nav>
 
@@ -319,26 +359,36 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
 
 <?php if ($view === ''): /* ===================== FOGLIO DI LAVORO ===================== */ ?>
 
-<?php if ($stats['ok']):
+<?php if ($stats['ok']) {
   $visible = db()->query("SELECT short FROM images WHERE deleted_at IS NULL")->fetchAll(PDO::FETCH_COLUMN);
   $nIn  = count(array_intersect($visible, array_map('strval', array_keys($use30))));
-  $nMai = count(array_diff($visible, array_map('strval', array_keys($useAll)))); ?>
-<nav class="chips" aria-label="Filtro sull'uso">
-  <span class="note" style="margin:0">uso:</span>
+  $nMai = count(array_diff($visible, array_map('strval', array_keys($useAll))));
+}
+$pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' => $p > 1 ? $p : '']); ?>
+<nav class="chips" aria-label="Filtri">
+  <span class="note" style="margin:0">mostra:</span>
   <a class="chip <?= $uso === '' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag]) ?>">tutte</a>
+  <a class="chip <?= $uso === 'alt' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag, 'uso' => 'alt']) ?>"
+     title="Senza testo alternativo: chi usa uno screen reader non sa che cosa mostrano">senza alt<span class="n" data-count="noalt"><?= panel_counts()['noalt'] ?></span></a>
+  <?php if ($stats['ok']): ?>
   <a class="chip <?= $uso === 'in' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag, 'uso' => 'in']) ?>"
      title="Viste da pagine web, app o servizi negli ultimi <?= USAGE_DAYS ?> giorni">in uso<span class="n"><?= $nIn ?></span></a>
   <a class="chip <?= $uso === 'mai' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag, 'uso' => 'mai']) ?>"
      title="Nessuna vista da pagine web, app o servizi dal <?= h($since) ?>, da quando ci sono le statistiche">mai viste<span class="n"><?= $nMai ?></span></a>
   <span class="note" style="margin:0">dati dal <?= h($since) ?> · <a href="<?= view_url(['v' => 'cruscotto']) ?>">cruscotto</a></span>
+  <?php endif; ?>
 </nav>
-<?php endif; ?>
 
-<form method="post" id="bulk" class="bulkbar" data-bulk>
+<div id="live" class="live" role="status" aria-live="polite"></div>
+<?php if ($keep['scheda'] !== '' && !$sheet): ?><p class="note">L'immagine <code><?= h($keep['scheda']) ?></code> non c'è, o è nel cestino.</p><?php endif; ?>
+
+<div class="ws2<?= $sheet ? ' open' : '' ?>" id="ws">
+<div class="ws2-main">
+<form method="post" id="bulk" class="bulkbar" data-bulk data-live>
   <?= csrf_field() ?>
   <input type="hidden" name="act" value="bulk">
   <input type="hidden" name="in_use_ok" value="0">
-  <span class="bulk-n" data-bulk-count>nessuna selezionata</span>
+  <label class="bulk-n"><input type="checkbox" data-bulk-all aria-label="Seleziona tutte"> <span data-bulk-count>nessuna selezionata</span></label>
   <select name="op" data-bulk-op aria-label="Azione sulle immagini selezionate">
     <option value="move">sposta nell'album</option>
     <option value="tag">aggiungi l'etichetta</option>
@@ -347,76 +397,16 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
     <option value="public">rendi pubbliche</option>
     <option value="trash">sposta nel cestino</option>
   </select>
-  <input type="text" name="value" data-bulk-value list="albums" placeholder="album (vuoto: senza album)">
+  <input type="text" name="value" data-bulk-value list="albums" placeholder="album (vuoto: senza album)" aria-label="Album o etichetta">
   <button type="submit" data-bulk-go disabled>Applica</button>
 </form>
 
-<div class="tbl-scroll">
-<table class="ws">
-<tr><th><input type="checkbox" data-bulk-all aria-label="Seleziona tutte"></th><th>Provino</th><th>Short / data / uso</th><th>Album · titolo · alt · etichette</th><th>Link &amp; embed</th><th>Azioni</th></tr>
-<?php foreach ($rows as $r):
-  $full  = ui_full_url($r);
-  $tb    = ui_thumb_url($r);
-  $dim   = ($r['width'] && $r['height']) ? "{$r['width']}×{$r['height']}" : "?";
-  $sh    = htmlspecialchars($r['short']);
-  $note  = $inUse[$r['short']] ?? null;
-  $priv  = !empty($r['private']);
-?>
-<tr id="img-<?= $sh ?>">
-  <td><input type="checkbox" name="ids[]" value="<?= $sh ?>" form="bulk" data-bulk-item aria-label="Seleziona <?= $sh ?>"<?= $note ? ' data-in-use="' . h($note) . '"' : '' ?>></td>
-  <td><a href="<?= htmlspecialchars($full) ?>" target="_blank" rel="noopener"><img src="<?= htmlspecialchars($tb) ?>" alt=""></a><br>
-      <span style="color:var(--muted)"><?= $dim ?> · <?= (int)round(($r['size'] ?? 0)/1024) ?> KB</span></td>
-
-  <td><code><?= $sh ?></code><br>
-      <span style="color:var(--muted)"><?= date('Y-m-d H:i', $r['created_at']) ?></span>
-      <?php if ($priv): ?><br><span class="use priv" title="/i/ e /t/ rispondono 404: si condivide con un link a scadenza">privata</span><?php endif; ?>
-      <?php if ($stats['ok']): ?><br><?= use_badge($r['short'], $use30, $useAll, $since) ?><?php endif; ?></td>
-
-  <td>
-    <form method="post" class="mini">
-      <?= csrf_field() ?>
-      <input type="hidden" name="act" value="meta">
-      <input type="hidden" name="short" value="<?= $sh ?>">
-      <input type="text" name="folder" value="<?= htmlspecialchars($r['folder']) ?>" placeholder="album" aria-label="Album di <?= $sh ?>" list="albums">
-      <input type="text" name="title"  value="<?= htmlspecialchars($r['title'] ?? '') ?>" placeholder="titolo" aria-label="Titolo di <?= $sh ?>">
-      <input type="text" name="alt"    value="<?= htmlspecialchars($r['alt'] ?? '') ?>" placeholder="alt" aria-label="Testo alternativo di <?= $sh ?>">
-      <input type="text" name="tags"   value="<?= htmlspecialchars(implode(', ', $r['tags'])) ?>" placeholder="etichette, separate da virgole" aria-label="Etichette di <?= $sh ?>">
-      <button type="submit">Salva</button>
-    </form>
-  </td>
-
-  <td><?= snippet_box($r, 'altri formati') ?></td>
-
-  <td>
-    <div class="act-grid">
-      <form method="post"><?= csrf_field() ?>
-        <input type="hidden" name="act" value="retthumb">
-        <input type="hidden" name="short" value="<?= $sh ?>">
-        <button type="submit" class="ghost">Rigenera thumb</button>
-      </form>
-      <form method="post" class="share-form"><?= csrf_field() ?>
-        <input type="hidden" name="act" value="share"><input type="hidden" name="short" value="<?= $sh ?>">
-        <select name="dur" aria-label="Durata del link per <?= $sh ?>">
-          <?php foreach (SHARE_DURATIONS as $sec => $lbl): ?><option value="<?= $sec ?>" <?= $sec === 86400 ? 'selected' : '' ?>><?= $lbl ?></option><?php endforeach; ?>
-        </select>
-        <button type="submit" class="ghost" title="Link che smette di funzionare alla scadenza, anche per un'immagine privata">Link a scadenza</button>
-      </form>
-      <form method="post"<?= !$priv && $note ? ' data-confirm="' . h("«{$r['short']}» è ancora in uso: $note.\n\nRenderla privata rompe i link già incollati. Procedere?") . '"' : '' ?>><?= csrf_field() ?>
-        <input type="hidden" name="act" value="private"><input type="hidden" name="short" value="<?= $sh ?>">
-        <input type="hidden" name="on" value="<?= $priv ? '0' : '1' ?>"><input type="hidden" name="in_use_ok" value="0">
-        <button type="submit" class="ghost"><?= $priv ? 'Rendi pubblica' : 'Rendi privata' ?></button>
-      </form>
-      <form method="post"<?= $note ? ' data-confirm="' . h("«{$r['short']}» è ancora in uso: $note.\n\nSpostarla comunque nel cestino?") . '"' : '' ?>><?= csrf_field() ?>
-        <input type="hidden" name="act" value="delete">
-        <input type="hidden" name="short" value="<?= $sh ?>">
-        <input type="hidden" name="in_use_ok" value="0">
-        <button type="submit" class="danger">Cestina</button>
-      </form>
-    </div>
-  </td>
-</tr>
-<?php endforeach; ?>
-</table>
+<?php if (!$rows): ?><p class="note"><?= $uso === 'alt' && $q === '' && $tag === '' ? 'Tutte le immagini hanno un testo alternativo.' : 'Nessuna immagine con questi filtri.' ?></p><?php endif; ?>
+<div class="pgrid" data-self="<?= h($pageUrl($page)) ?>"<?= $page > 1 ? ' data-prev="' . h($pageUrl($page - 1)) . '"' : '' ?><?= $page < $pages ? ' data-next="' . h($pageUrl($page + 1)) . '"' : '' ?><?= $uso === 'alt' ? ' data-noalt' : '' ?>>
+<?php foreach ($rows as $r) echo panel_card($r, $ctx), "\n"; ?>
+</div>
+</div>
+<aside class="sheet-side" id="scheda" aria-label="Scheda dell'immagine"<?= $sheet ? '' : ' hidden' ?>><?= $sheet ? panel_sheet($sheet, $ctx) : '' ?></aside>
 </div>
 
 <?php elseif ($view === 'cestino'): /* ===================== CESTINO ===================== */ ?>
@@ -880,14 +870,15 @@ document.addEventListener('DOMContentLoaded', function () {
   if (!bar) return;
   var all = document.querySelector('[data-bulk-all]'), count = bar.querySelector('[data-bulk-count]');
   var go = bar.querySelector('[data-bulk-go]'), op = bar.querySelector('[data-bulk-op]'), val = bar.querySelector('[data-bulk-value]');
-  var items = [].slice.call(document.querySelectorAll('[data-bulk-item]'));
+  // le tessere cambiano mentre si lavora: si rileggono ogni volta
+  function items() { return [].slice.call(document.querySelectorAll('.pc:not([hidden]) [data-bulk-item]')); }
   var HINT = { move: 'album (vuoto: senza album)', tag: 'etichetta da aggiungere', untag: 'etichetta da togliere', trash: '', 'private': '', 'public': '' };
   function refresh() {
-    var n = items.filter(function (c) { return c.checked; }).length;
+    var list = items(), n = list.filter(function (c) { return c.checked; }).length;
     count.textContent = n ? n + (n === 1 ? ' selezionata' : ' selezionate') : 'nessuna selezionata';
     go.disabled = !n || ((op.value === 'tag' || op.value === 'untag') && !val.value.trim());
-    all.checked = n > 0 && n === items.length;
-    all.indeterminate = n > 0 && n < items.length;
+    all.checked = n > 0 && n === list.length;
+    all.indeterminate = n > 0 && n < list.length;
     bar.classList.toggle('on', n > 0);
   }
   function setOp() {
@@ -896,13 +887,15 @@ document.addEventListener('DOMContentLoaded', function () {
     if (op.value === 'move') val.setAttribute('list', 'albums'); else val.removeAttribute('list');
     refresh();
   }
-  all.addEventListener('change', function () { items.forEach(function (c) { c.checked = all.checked; }); refresh(); });
-  items.forEach(function (c) { c.addEventListener('change', refresh); });
+  all.addEventListener('change', function () { items().forEach(function (c) { c.checked = all.checked; }); refresh(); });
+  document.addEventListener('change', function (e) { if (e.target.matches('[data-bulk-item]')) refresh(); });
+  document.addEventListener('bulk-refresh', refresh);
   op.addEventListener('change', setOp);
   val.addEventListener('input', refresh);
   setOp();
 });
 </script>
+<?php if ($view === '') panel_script(); ?>
 
 <?php
 if ($view === '' || $view === 'cestino') {

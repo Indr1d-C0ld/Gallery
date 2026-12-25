@@ -178,6 +178,21 @@ function gallery_migrations(): array {
       )");
     }],
 
+    /* v6 — sostituire un'immagine senza cambiare link: la versione di prima
+     * resta qui, una sola per immagine, per TRASH_DAYS giorni. */
+    6 => ['versione precedente delle immagini sostituite', function (PDO $pdo): void {
+      $pdo->exec("CREATE TABLE IF NOT EXISTS image_previous (
+        image_id    INTEGER PRIMARY KEY REFERENCES images(id) ON DELETE CASCADE,
+        filename    TEXT NOT NULL,
+        mime        TEXT NOT NULL,
+        size        INTEGER NOT NULL,
+        width       INTEGER,
+        height      INTEGER,
+        sha256      TEXT,
+        replaced_at INTEGER NOT NULL
+      )");
+    }],
+
   ];
 }
 

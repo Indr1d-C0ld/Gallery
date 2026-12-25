@@ -14,7 +14,7 @@ raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
 | Percorso | Ruolo |
 |---|---|
 | `index.php` | galleria: griglia "contact sheet", album (con panoramica e copertine), etichette, ricerca, lightbox, caricamento (più file, incolla, trascina) |
-| `admin/index.php` | pannello: foglio di lavoro con azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
+| `admin/index.php` | pannello: foglio di lavoro a griglia con scheda laterale, azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
 | `admin/tools.php` | configurazioni pronte con il token: ShareX (`.sxcu`) e script per Flameshot |
 | `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); dati nascosti tolti, doppioni riconosciuti |
 | `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza |
@@ -24,7 +24,8 @@ raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
 | `delete.php` | sposta nel cestino via chiave di cancellazione (capability, non richiede login) |
 | `_images.php` | pipeline unica delle immagini: miniature, versioni ridotte, orientamento EXIF, pulizia dei dati nascosti, snippet |
 | `_archive.php` | album, etichette, cestino, ricerca (FTS5 o LIKE), immagini private, link a scadenza |
-| `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, pulizia dei dati nascosti, doppioni, salvataggio |
+| `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, pulizia dei dati nascosti, doppioni, salvataggio; sostituzione di un'immagine a link invariato |
+| `_panel.php` | foglio di lavoro del pannello: tessere, scheda laterale, risposte JSON alle azioni |
 | `_api.php` / `_telegram.php` | autenticazione e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
@@ -62,6 +63,26 @@ spazi e `_ - ' ’ . &`, fino a 64 caratteri.
 | `title:mare` · `folder:Viaggi` · `alt:molo` | solo in quel campo |
 | `tag:"vacanza al sole"` | un'etichetta |
 | `id:CODICE` | un'immagine precisa |
+
+**Foglio di lavoro.** Il pannello mostra le immagini in una griglia; un clic apre
+la scheda con titolo, testo alternativo, album, etichette, link, sostituzione e
+cestino. Si salva senza ricaricare la pagina. Il filtro «senza alt» con «Salva e
+successiva» (Ctrl+Invio) serve a scrivere i testi alternativi in fila; le frecce
+salvano da sole, Esc chiude e avvisa se c'è qualcosa di non salvato. Dopo
+«Cestina» c'è «Annulla». Senza JavaScript la scheda si apre dentro la pagina e
+i moduli funzionano allo stesso modo.
+
+**Sostituire un'immagine.** Dalla scheda si carica un nuovo file al posto di
+quello attuale: link, titolo, testo, album, etichette e link a scadenza restano.
+Il nuovo file passa per gli stessi controlli di un caricamento. La versione
+precedente non è più pubblica ma si conserva per 30 giorni, una per immagine: si
+può rimettere al suo posto o eliminare subito. Due limiti:
+
+- chi ha già visto l'immagine può rivedere la vecchia dalla memoria del browser,
+  di norma per un giorno (fino a un anno se l'ha vista prima
+  dell'aggiornamento del 25/12/2026);
+- se le misure cambiano, dove è incollata con larghezza e altezza fisse può
+  apparire deformata: il pannello lo segnala.
 
 **Tastiera.** La griglia si percorre con Tab; Invio o Spazio aprono l'immagine,
 le frecce la cambiano, Esc chiude e torna al punto di partenza.

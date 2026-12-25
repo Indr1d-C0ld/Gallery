@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-25 (8) — Pannello a griglia con scheda laterale, sostituzione a link invariato
+
+**Foglio di lavoro.** La tabella diventa una griglia; ogni immagine si apre in
+una scheda laterale (a tutto schermo sul telefono) con un indirizzo suo,
+`?scheda=CODICE`. Salvataggio, azioni multiple, link a scadenza, cestino e
+rigenerazione della miniatura non ricaricano più la pagina. «Annulla» dopo
+«Cestina». Senza JavaScript tutto continua a funzionare con i moduli normali.
+
+**Testi alternativi.** Filtro «senza alt» con il conteggio e «Salva e
+successiva» (Ctrl+Invio).
+
+**Sostituzione.** Un nuovo file al posto di quello attuale, con lo stesso link.
+La versione precedente si conserva per 30 giorni e si può rimettere o eliminare
+subito. **Migrazione 6:** tabella `image_previous`.
+
+**Cache.** `/i/CODICE` senza versione vale un giorno invece di un anno, poi il
+browser chiede conferma (304). Un anno solo con la `?v=` attuale.
+
+**Banco.** 439 prove.
+
 ## 2026-12-24 (7) — Correzioni: dati nascosti, statistiche, ricerca, miniature, tastiera e telefono
 
 **Dati nascosti.** La posizione poteva restare nelle foto in movimento, nelle
