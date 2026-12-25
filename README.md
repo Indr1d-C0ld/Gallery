@@ -229,6 +229,7 @@ vecchie vengano cancellate.
 bash bench/run.sh            # copia isolata, prove automatiche, dati reali mai toccati
 bash bench/run.sh --serve    # la stessa copia accesa, da provare nel browser
 bash bench/run.sh --sample   # senza un'installazione: archivio di esempio creato sul momento
+bash bench/run.sh --sample --path /foto   # le stesse prove a un altro indirizzo
 ```
 
 Per provare codice nuovo sui dati di un'installazione esistente:
@@ -236,7 +237,8 @@ Per provare codice nuovo sui dati di un'installazione esistente:
 
 A ogni push su `main` e a ogni pull request le stesse prove girano su GitHub
 (`.github/workflows/prove.yml`), in Debian 13 e con `--sample`: nessun dato vero e
-nessun segreto. `--sample` funziona anche con `--serve`, per vedere Gallery senza
+nessun segreto, anche con Gallery a un altro indirizzo e su un dominio intero.
+`--sample` funziona anche con `--serve`, per vedere Gallery senza
 installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comandi
 `sqlite3`, `rsync`, `curl` e `unzip`.
 
@@ -261,8 +263,9 @@ installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comand
 
 ## Installazione
 
-Per ora il percorso è fisso: la cartella `/var/www/html/gallery` e l'indirizzo
-`/gallery/`. I comandi sono per Debian e derivate.
+I comandi sono per Debian e derivate, con Gallery nella cartella
+`/var/www/html/gallery` e all'indirizzo `/gallery/`. Per metterla altrove, vedi
+[Un altro percorso](#un-altro-percorso).
 
 ```bash
 sudo git clone https://github.com/Indr1d-C0ld/Gallery.git /var/www/html/gallery
@@ -309,6 +312,27 @@ Le statistiche d'uso vengono dai log di Apache, letti di notte da
 `stats_update.php`: nessuna scrittura nel percorso pubblico delle immagini,
 nessun indirizzo IP conservato. Senza il job il pannello funziona lo stesso,
 solo senza dati d'uso.
+
+### Un altro percorso
+
+La cartella è quella in cui si clona il repo, qualunque sia. L'indirizzo si
+sceglie in `secret.php`, prima di lanciare `apply_root_tasks.sh`:
+
+| `BASE_PATH` | Indirizzo |
+|---|---|
+| assente | `https://tuo-dominio.tld/gallery/` |
+| `'/foto'` | `https://tuo-dominio.tld/foto/` |
+| `'/'` | `https://foto.tuo-dominio.tld/`, un dominio tutto suo |
+
+- `apply_root_tasks.sh` scrive la conf di Apache per quella cartella e quel
+  percorso, con un `Alias` se serve. Con `--print-conf` la mostra soltanto,
+  senza sudo.
+- Con un dominio tutto suo il `DocumentRoot` del sito deve essere la cartella di
+  Gallery: quello lo si imposta a mano.
+- Cambiarlo dopo interrompe i link già distribuiti, e le statistiche d'uso
+  contano solo il percorso nuovo.
+- In un'installazione precedente a questa opzione, `config.php` va rifatto da
+  `config.sample.php`.
 
 **Aggiornamento da una versione precedente al 25/12/2026 (10):** gli album
 condivisi e le pagine delle immagini richiedono la nuova conf di Apache. Basta

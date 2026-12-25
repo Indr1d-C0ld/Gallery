@@ -48,7 +48,16 @@ if (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PRO
   $scheme = 'https';
 }
 
-$BASE_URL = $scheme . '://' . $host . '/gallery';
+/* Percorso nell'indirizzo: '/gallery' se BASE_PATH manca, '' (scritto '/') se
+ * Gallery ha un dominio tutto suo. Le altre parti lo leggono da $BASE_URL, con
+ * base_path() di _images.php. */
+$BASE_PATH = '/' . trim((string) ($__secret['BASE_PATH'] ?? '/gallery'), '/');
+if ($BASE_PATH === '/') $BASE_PATH = '';
+if (!preg_match('~^(/[A-Za-z0-9_-]+)*$~', $BASE_PATH)) {
+  error_log("Gallery: BASE_PATH non valido in secret.php, uso /gallery");
+  $BASE_PATH = '/gallery';
+}
+$BASE_URL = $scheme . '://' . $host . $BASE_PATH;
 
 /* --- Percorsi ------------------------------------------------------------- */
 $DB_PATH = $__secret['DB_PATH'] ?? (getenv('GALLERY_DB') ?: __DIR__ . '/gallery.db');
@@ -125,10 +134,11 @@ function require_login(): void {
 
 /* --- CSRF ------------------------------------------------------------- */
 function csrf_token(): string {
+  global $BASE_PATH;
   if (session_status() !== PHP_SESSION_ACTIVE) {
     session_set_cookie_params([
       'lifetime' => 0,
-      'path'     => '/gallery',
+      'path'     => $BASE_PATH ?: '/',
       'secure'   => (($_SERVER['HTTPS'] ?? '') === 'on') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'),
       'httponly' => true,
       'samesite' => 'Strict',

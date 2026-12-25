@@ -416,8 +416,8 @@ if (($fbad || $fdb) && $view !== 'cruscotto'): /* originali rovinati: si vede ov
 <?php endif; ?>
 
 <?php if (($view === 'album' || $view === 'link') && !public_paths_open()): ?>
-<div class="warnbox">Apache chiede ancora la password sugli album condivisi (<code>/gallery/a/</code>) e sulle pagine delle immagini
-  (<code>/gallery/p/</code>): chi riceve il link non riesce ad aprirlo. Una volta, da root: <code><?= h(root_command()) ?></code></div>
+<div class="warnbox">Apache chiede ancora la password sugli album condivisi (<code><?= h(base_path()) ?>/a/</code>) e sulle pagine delle immagini
+  (<code><?= h(base_path()) ?>/p/</code>): chi riceve il link non riesce ad aprirlo. Una volta, da root: <code><?= h(root_command()) ?></code></div>
 <?php endif; ?>
 
 <?php if ($view === '' || $view === 'cruscotto'): /* stato delle statistiche d'uso */ ?>
@@ -837,12 +837,12 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
     <?php if (!$apiOk): ?>
       <p class="note">L'API è spenta: si accende creando un token qui sotto.</p>
     <?php elseif ($apache === 'basic'): ?>
-      <div class="warnbox">Apache chiede ancora la password su <code>/gallery/api/</code>: ShareX, Flameshot e Telegram non
+      <div class="warnbox">Apache chiede ancora la password su <code><?= h(base_path()) ?>/api/</code>: ShareX, Flameshot e Telegram non
         possono usare il solo token. Una volta, da root: <code><?= h(root_command()) ?></code></div>
     <?php elseif ($apache === 'token'): ?>
       <p class="note">✓ L'API risponde con il solo token, senza password di Apache.</p>
     <?php else: ?>
-      <p class="note">Non sono riuscito a verificare come Apache tratta <code>/gallery/api/</code> (controllo dal server verso se stesso).</p>
+      <p class="note">Non sono riuscito a verificare come Apache tratta <code><?= h(base_path()) ?>/api/</code> (controllo dal server verso se stesso).</p>
     <?php endif; ?>
     <p class="note">Il token va nell'intestazione <code>X-Api-Token</code>, mai nell'indirizzo (finirebbe nei log).
       Ogni token fa solo ciò che gli permetti: per il resto l'API risponde 403.</p>
@@ -936,7 +936,7 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
       <?php else: ?>
         <p class="note">Webhook <b>non collegato</b><?= $whUrl !== '' ? ' (punta altrove: ' . h($whUrl) . ')' : '' ?>.</p>
       <?php endif; ?>
-      <?php if ($apache === 'basic'): ?><div class="warnbox">Finché Apache chiede la password su <code>/gallery/api/</code>, Telegram non può consegnare i messaggi (vedi API).</div><?php endif; ?>
+      <?php if ($apache === 'basic'): ?><div class="warnbox">Finché Apache chiede la password su <code><?= h(base_path()) ?>/api/</code>, Telegram non può consegnare i messaggi (vedi API).</div><?php endif; ?>
       <form method="post" style="display:inline"><?= csrf_field() ?>
         <input type="hidden" name="act" value="tg_webhook"><input type="hidden" name="on" value="1">
         <button type="submit"><?= $whUrl === tg_webhook_url() ? 'Ricollega il webhook' : 'Collega il webhook' ?></button></form>

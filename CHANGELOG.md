@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-25 (16) — Percorso configurabile
+
+**Novità.** Gallery non è più legata a `/var/www/html/gallery` e a `/gallery/`:
+la cartella è quella in cui si clona il repo, l'indirizzo si sceglie con
+`BASE_PATH` in `secret.php`, anche `'/'` per un dominio intero.
+`apply_root_tasks.sh` genera la conf di Apache di conseguenza (`--print-conf` la
+mostra soltanto). `.htaccess` non contiene più il percorso.
+
+**Prove.** `bench/run.sh --path` ripete tutto il banco a un altro indirizzo; su
+GitHub girano tre posizioni. `live_check.sh` legge il percorso dall'app.
+
+**Da fare all'aggiornamento.** Nulla per chi resta su `/gallery`: anche il
+`config.php` precedente continua a funzionare e la conf di Apache non cambia.
+
+**Banco.** 608 prove, 607 sull'archivio di esempio.
+
 ## 2026-12-25 (15) — README in inglese e schermate
 
 **README.** Nuova versione in inglese (`README.en.md`) e schermate in entrambe,

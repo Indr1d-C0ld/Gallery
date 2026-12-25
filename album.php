@@ -25,7 +25,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $link['password'] !== null)
   if ($res === 'ok') {
     $until = time() + ALBUM_LOGIN_SEC;
     setcookie(album_cookie_name($link), album_cookie_value($link, $until), [
-      'expires' => $until, 'path' => '/gallery/a/' . $link['token'], 'httponly' => true, 'samesite' => 'Lax',
+      'expires' => $until, 'path' => base_path() . '/a/' . $link['token'], 'httponly' => true, 'samesite' => 'Lax',
       'secure' => str_starts_with($BASE_URL, 'https:')]);
     header('Cache-Control: no-store');
     header('Location: ' . $url, true, 303);

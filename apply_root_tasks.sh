@@ -25,6 +25,8 @@ set -euo pipefail
 ASSUME_YES=0
 SKIP_APACHE=0
 SKIP_VERIFY=0
+PRINT_CONF=0
+WANT_BASE=""
 HOST=""                       # senza --host: il primo di ALLOWED_HOSTS in secret.php
 WEB_USER="www-data"
 WEB_GROUP="www-data"
@@ -34,6 +36,9 @@ while [ $# -gt 0 ]; do
     --yes|-y)       ASSUME_YES=1 ;;
     --skip-apache)  SKIP_APACHE=1 ;;
     --skip-verify)  SKIP_VERIFY=1 ;;
+    --print-conf)   PRINT_CONF=1 ;;
+    --path)         WANT_BASE="${2:?}"; shift ;;
+    --path=*)       WANT_BASE="${1#*=}" ;;
     --host)         HOST="${2:?}"; shift ;;
     --host=*)       HOST="${1#*=}" ;;
     -h|--help)      sed -n '2,25p' "$0"; exit 0 ;;
@@ -61,15 +66,30 @@ DB_PATH="$(php -r '
 [ -n "$HOST" ] || HOST="$(php -r '$s = @include $argv[1]; echo is_array($s) ? (string) ($s["ALLOWED_HOSTS"][0] ?? "") : "";' "$SECRET_FILE" 2>/dev/null || true)"
 [ -n "$HOST" ] || HOST="tuo-dominio.tld"
 
+# Percorso nell'indirizzo: comanda BASE_PATH in secret.php; --path serve solo
+# alla prima installazione, quando secret.php non c'e' ancora.
+BASE="$(php -r '$s = @include $argv[1]; echo is_array($s) && isset($s["BASE_PATH"]) ? "/" . trim((string) $s["BASE_PATH"], "/") : "";' "$SECRET_FILE" 2>/dev/null || true)"
+if [ -n "$WANT_BASE" ]; then
+  WANT_BASE="/$(printf '%s' "$WANT_BASE" | sed 's#^/*##; s#/*$##')"
+  if [ -f "$SECRET_FILE" ] && [ "$WANT_BASE" != "${BASE:-/gallery}" ]; then
+    echo "secret.php dice ${BASE:-/gallery}, --path dice $WANT_BASE: scrivi 'BASE_PATH' => '$WANT_BASE' in $SECRET_FILE e rilancia senza --path" >&2; exit 2
+  fi
+  BASE="$WANT_BASE"
+fi
+BASE="${BASE:-/gallery}"
+[ "$BASE" != / ] || BASE=""          # dominio tutto suo
+[[ "$BASE" =~ ^(/[A-Za-z0-9_-]+)*$ ]] || { echo "percorso non valido: $BASE (solo lettere, cifre, _ e -)" >&2; exit 2; }
+[[ "$GALLERY_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "la cartella $GALLERY_DIR contiene caratteri che Apache leggerebbe male" >&2; exit 2; }
+
 c_ok(){   printf '  \033[32m✓\033[0m %s\n' "$*"; }
 c_info(){ printf '  \033[36m·\033[0m %s\n' "$*"; }
 c_warn(){ printf '  \033[33m!\033[0m %s\n' "$*"; }
 c_err(){  printf '  \033[31m✗\033[0m %s\n' "$*" >&2; }
 step(){   printf '\n\033[1m[%s]\033[0m %s\n' "$1" "$2"; }
 
-[ "$(id -u)" -eq 0 ] || { c_err "Esegui con sudo/root."; exit 1; }
+[ "$PRINT_CONF" -eq 1 ] || [ "$(id -u)" -eq 0 ] || { c_err "Esegui con sudo/root."; exit 1; }
 [ -d "$GALLERY_DIR" ] || { c_err "cartella gallery non trovata"; exit 1; }
-command -v apache2ctl >/dev/null || { c_err "apache2ctl assente"; exit 1; }
+[ "$PRINT_CONF" -eq 1 ] || command -v apache2ctl >/dev/null || { c_err "apache2ctl assente"; exit 1; }
 
 # ------------------------------------------------------------------ contenuti
 read -r -d '' NEW_CONF <<'EOF' || true
@@ -83,12 +103,12 @@ read -r -d '' NEW_CONF <<'EOF' || true
 # 2026-12: pubblici anche gli album condivisi (/a/TOKEN) e le pagine delle
 # immagini (/p/CODICE), che si accendono una per una dal pannello.
 
-<Directory /var/www/html/gallery>
+<Directory @DIR@>
     Options -Indexes -MultiViews
     AllowOverride All
 
     RewriteEngine On
-    RewriteBase /gallery/
+    RewriteBase @BASE@/
     RewriteRule ^i/([A-Za-z0-9_-]+)$ i.php?c=$1 [L,QSA]
     RewriteRule ^t/([A-Za-z0-9_-]+)$ i.php?c=$1&thumb=1 [L,QSA]
     RewriteRule ^a/([A-Za-z0-9_-]{22})$ album.php?k=$1 [L,QSA]
@@ -103,12 +123,12 @@ read -r -d '' NEW_CONF <<'EOF' || true
 
     <RequireAny>
         # pubblico: la consegna delle immagini (anche i link a scadenza /i/TOKEN)
-        Require expr %{REQUEST_URI} =~ m#^/gallery/(i\.php$|i/[A-Za-z0-9_-]+$|t/[A-Za-z0-9_-]+$)#
+        Require expr %{REQUEST_URI} =~ m#^@BASE@/(i\.php$|i/[A-Za-z0-9_-]+$|t/[A-Za-z0-9_-]+$)#
         # pubblico: album condivisi (/a/TOKEN) e pagine delle immagini (/p/CODICE);
         # token, scadenza e password li controllano album.php e page.php
-        Require expr %{REQUEST_URI} =~ m#^/gallery/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#
+        Require expr %{REQUEST_URI} =~ m#^@BASE@/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#
         # API: niente password, ogni script chiede il suo token in intestazione
-        Require expr %{REQUEST_URI} =~ m#^/gallery/api/(upload|images|image|telegram)\.php$#
+        Require expr %{REQUEST_URI} =~ m#^@BASE@/api/(upload|images|image|telegram)\.php$#
         # tutto il resto: credenziali
         Require valid-user
     </RequireAny>
@@ -122,6 +142,20 @@ read -r -d '' NEW_CONF <<'EOF' || true
     Require all denied
 </Files>
 EOF
+
+NEW_CONF="${NEW_CONF//@DIR@/"$GALLERY_DIR"}"
+NEW_CONF="${NEW_CONF//@BASE@/"$BASE"}"
+# Cartella che non corrisponde all'indirizzo sotto /var/www/html: serve un Alias.
+# Con un dominio tutto suo no: li' la cartella e' il DocumentRoot del sito.
+if [ -n "$BASE" ] && [ "$GALLERY_DIR" != "/var/www/html$BASE" ]; then
+  NEW_CONF="${NEW_CONF/<Directory /"Alias $BASE $GALLERY_DIR"$'\n\n'"<Directory "}"
+fi
+if [ "$PRINT_CONF" -eq 1 ]; then printf '%s\n' "$NEW_CONF"; exit 0; fi
+
+# config.php nato prima di BASE_PATH: ignorerebbe il percorso scelto
+if [ -f "$GALLERY_DIR/config.php" ] && [ "$BASE" != /gallery ] && ! grep -q BASE_PATH "$GALLERY_DIR/config.php"; then
+  c_err "config.php non conosce BASE_PATH: rifallo da config.sample.php (cp config.sample.php config.php) e rilancia"; exit 1
+fi
 
 # =========================================================== 1) apache conf
 if [ "$SKIP_APACHE" -eq 1 ]; then
@@ -187,6 +221,7 @@ else
 return [
     'API_TOKEN'     => '$NEWTOK',
     'ALLOWED_HOSTS' => ['$HOST'],
+    'BASE_PATH'     => '${BASE:-/}',
 ];
 PHP
   )
@@ -238,21 +273,21 @@ fi
 if [ "$SKIP_VERIFY" -eq 1 ]; then
   step 5 "Verifica — SALTATA (--skip-verify)"
 else
-  step 5 "Verifica su https://$HOST/gallery/  (loopback su 127.0.0.1)"
+  step 5 "Verifica su https://$HOST$BASE/  (loopback su 127.0.0.1)"
   RES=(--resolve "$HOST:443:127.0.0.1" --resolve "$HOST:80:127.0.0.1")
   CURL=(curl -sS -k --max-time 15 "${RES[@]}" -o /dev/null -w '%{http_code}')
   SHORT="$(sqlite3 "file:$DB_PATH?immutable=1" 'SELECT short FROM images ORDER BY created_at DESC LIMIT 1' 2>/dev/null || true)"
   fail=0
 
-  code="$("${CURL[@]}" "https://$HOST/gallery/" || true)"
+  code="$("${CURL[@]}" "https://$HOST$BASE/" || true)"
   [ "$code" = "401" ] && c_ok "galleria protetta (HTTP $code)" || { c_err "galleria: atteso 401, ricevuto $code"; fail=1; }
 
-  code="$("${CURL[@]}" "https://$HOST/gallery/admin/" || true)"
+  code="$("${CURL[@]}" "https://$HOST$BASE/admin/" || true)"
   [ "$code" = "401" ] && c_ok "admin protetto (HTTP $code)" || { c_err "admin: atteso 401, ricevuto $code"; fail=1; }
 
   if [ -n "$SHORT" ]; then
     read -r code ctype < <(curl -sS -k --max-time 15 "${RES[@]}" -o /dev/null \
-        -w '%{http_code} %{content_type}' "https://$HOST/gallery/i/$SHORT" || echo "000 -")
+        -w '%{http_code} %{content_type}' "https://$HOST$BASE/i/$SHORT" || echo "000 -")
     if [ "$code" = "200" ] && printf '%s' "$ctype" | grep -qi '^image/'; then
       c_ok "immagine pubblica senza credenziali (HTTP $code, $ctype)"
     else
@@ -263,13 +298,13 @@ else
   fi
 
   # API: senza token deve rispondere l'app (401 in JSON), non Apache (401 Basic)
-  read -r code auth < <(curl -sS -k --max-time 15 "${RES[@]}" -o /dev/null -D - "https://$HOST/gallery/api/images.php" 2>/dev/null \
+  read -r code auth < <(curl -sS -k --max-time 15 "${RES[@]}" -o /dev/null -D - "https://$HOST$BASE/api/images.php" 2>/dev/null \
       | awk 'NR==1{c=$2} tolower($1)=="www-authenticate:"{a="basic"} END{print c, (a?a:"-")}' || echo "000 -")
   if [ "$code" = "401" ] && [ "$auth" = "-" ]; then c_ok "API raggiungibile con il solo token (senza token: 401 dell'app)"
   elif [ "$auth" = "basic" ]; then c_err "API ancora dietro Basic Auth (passo 1 saltato o conf non ricaricata)"; fail=1
   else c_warn "API: risposta inattesa ($code) — codice della Tranche 5 non ancora installato?"; fi
 
-  code="$("${CURL[@]}" "https://$HOST/gallery/view.php" || true)"
+  code="$("${CURL[@]}" "https://$HOST$BASE/view.php" || true)"
   [ "$code" = "401" ] && c_ok "view.php protetto (HTTP $code)" || { c_err "view.php: atteso 401, ricevuto $code"; fail=1; }
 
   echo

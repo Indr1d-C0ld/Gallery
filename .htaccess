@@ -7,8 +7,18 @@ Options -Indexes -MultiViews
 
 # --- URL pulite per le immagini (mirror di gallery.conf) --------------------
 <IfModule mod_rewrite.c>
+  # Nessun RewriteBase: Apache ricava il percorso da solo, qualunque sia la
+  # cartella (anche dietro un Alias).
   RewriteEngine On
-  RewriteBase /gallery/
+
+  # FilesMatch confronta solo il NOME del file, quindi un file dal nome normale
+  # dentro una cartella nascosta (es. .claude/settings.local.json) gli sfugge.
+  # Questa regola lavora sul percorso e copre qualunque segmento che inizi per
+  # punto, a qualsiasi profondita'. Eccezione per .well-known (ACME/certbot).
+  RewriteRule (^|/)\.(?!well-known/) - [R=404,L]
+  # backup, banco di prova (si usa da riga di comando), statistiche d'uso
+  RewriteRule ^(_orig_backup_|(bench|stats)(/|$)) - [R=404,L]
+
   RewriteRule ^i/([A-Za-z0-9_-]+)$ i.php?c=$1 [L,QSA]
   RewriteRule ^t/([A-Za-z0-9_-]+)$ i.php?c=$1&thumb=1 [L,QSA]
   RewriteRule ^a/([A-Za-z0-9_-]{22})$ album.php?k=$1 [L,QSA]
@@ -32,21 +42,6 @@ Options -Indexes -MultiViews
 <FilesMatch "^\.">
   Require all denied
 </FilesMatch>
-
-# FilesMatch confronta solo il NOME del file, quindi un file dal nome normale
-# dentro una cartella nascosta (es. .claude/settings.local.json) gli sfugge.
-# Questa regola lavora sul percorso e copre qualunque segmento che inizi per
-# punto, a qualsiasi profondita'. Eccezione per .well-known (ACME/certbot).
-RedirectMatch 404 ^/gallery/(.*/)?\.(?!well-known/)
-
-# --- Directory di backup (spostata fuori dal docroot, regola di riserva) ---
-RedirectMatch 404 ^/gallery/_orig_backup_.*
-
-# --- Banco di prova: si usa solo da riga di comando (bench/run.sh) ---------
-RedirectMatch 404 ^/gallery/bench(/|$)
-
-# --- Statistiche d'uso: le legge solo il pannello, da PHP (stats_update.php) -
-RedirectMatch 404 ^/gallery/stats(/|$)
 
 # --- Header di sicurezza -------------------------------------------------
 <IfModule mod_headers.c>

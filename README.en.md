@@ -235,6 +235,7 @@ before the oldest ones are deleted.
 bash bench/run.sh            # isolated copy, automatic tests, real data never touched
 bash bench/run.sh --serve    # the same copy running, to try in the browser
 bash bench/run.sh --sample   # without an installation: sample archive created on the spot
+bash bench/run.sh --sample --path /photos   # the same tests at another address
 ```
 
 To try new code on the data of an existing installation:
@@ -242,7 +243,8 @@ To try new code on the data of an existing installation:
 
 At every push to `main` and every pull request the same tests run on GitHub
 (`.github/workflows/prove.yml`), on Debian 13 and with `--sample`: no real data
-and no secrets. `--sample` also works with `--serve`, to see Gallery without
+and no secrets, also with Gallery at another address and on a domain of its own.
+`--sample` also works with `--serve`, to see Gallery without
 installing it. You need PHP with the extensions listed under
 [Requirements](#requirements) plus `curl`, and the commands `sqlite3`, `rsync`,
 `curl` and `unzip`.
@@ -268,8 +270,9 @@ installing it. You need PHP with the extensions listed under
 
 ## Installation
 
-For now the path is fixed: the folder `/var/www/html/gallery` and the address
-`/gallery/`. The commands are for Debian and its derivatives.
+The commands are for Debian and its derivatives, with Gallery in the folder
+`/var/www/html/gallery` and at the address `/gallery/`. To put it elsewhere, see
+[Another path](#another-path).
 
 ```bash
 sudo git clone https://github.com/Indr1d-C0ld/Gallery.git /var/www/html/gallery
@@ -315,6 +318,26 @@ protected and the images are public.
 Usage statistics come from the Apache logs, read at night by `stats_update.php`:
 nothing is written while serving public images and no IP address is kept. Without
 the job the panel still works, only without usage data.
+
+### Another path
+
+The folder is wherever you clone the repo. The address is chosen in
+`secret.php`, before running `apply_root_tasks.sh`:
+
+| `BASE_PATH` | Address |
+|---|---|
+| missing | `https://your-domain.tld/gallery/` |
+| `'/photos'` | `https://your-domain.tld/photos/` |
+| `'/'` | `https://photos.your-domain.tld/`, a domain of its own |
+
+- `apply_root_tasks.sh` writes the Apache configuration for that folder and path,
+  with an `Alias` if needed. With `--print-conf` it only shows it, without sudo.
+- With a domain of its own, the site's `DocumentRoot` must be the Gallery folder:
+  you set that by hand.
+- Changing it later breaks the links already given out, and the usage statistics
+  only count the new path.
+- In an installation older than this option, `config.php` must be made again from
+  `config.sample.php`.
 
 **Updating from a version earlier than 2026-12-25 (10):** shared albums and image
 pages need the new Apache configuration. Just run

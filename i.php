@@ -9,12 +9,7 @@ function get_short_from_request(): ?string {
 
   // 2) path /gallery/i/SHORT o /gallery/t/SHORT (se rewrite attiva)
   $uri = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
-  $parts = explode('/', trim($uri, '/'));
-  // atteso: [gallery, i|t|i.php, SHORT]
-  if (count($parts) >= 3 && $parts[0] === 'gallery' && ($parts[1] === 'i' || $parts[1] === 't')) {
-    return preg_replace('~[^A-Za-z0-9_-]~', '', (string)$parts[2]);
-  }
-  return null;
+  return preg_match('~^' . base_path() . '/[it]/([A-Za-z0-9_-]+)~', $uri, $m) ? $m[1] : null;
 }
 
 $short = get_short_from_request();
@@ -27,7 +22,7 @@ if (get_str('thumb') === '1') $want_thumb = true;
 
 // se richiesto via path /gallery/t/SHORT (anche senza rewrite)
 $uri_path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '';
-if (preg_match('~^/gallery/t/([A-Za-z0-9_-]+)~', $uri_path)) $want_thumb = true;
+if (preg_match('~^' . base_path() . '/t/([A-Za-z0-9_-]+)~', $uri_path)) $want_thumb = true;
 
 $st = db()->prepare("SELECT filename, mime, width, deleted_at, private FROM images WHERE short=?");
 $st->execute([$short]);

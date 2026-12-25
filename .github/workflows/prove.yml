@@ -48,3 +48,10 @@ jobs:
           useradd --create-home prove
           install -d -o prove /tmp/banco
           runuser -u prove -- env TMPDIR=/tmp/banco bash bench/run.sh --sample
+
+      # le stesse prove con Gallery in un'altra posizione (BASE_PATH)
+      - name: Banco in un altro percorso
+        run: runuser -u prove -- env TMPDIR=/tmp/banco bash bench/run.sh --sample --path /mie/foto
+
+      - name: Banco su un dominio intero
+        run: runuser -u prove -- env TMPDIR=/tmp/banco bash bench/run.sh --sample --path /

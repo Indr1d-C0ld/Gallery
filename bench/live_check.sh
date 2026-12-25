@@ -65,7 +65,8 @@ read -r DB HOST LATEST < <(php -r '
   $latest = 0;
   if (is_file($argv[1] . "/_migrations.php")) { require $argv[1] . "/_migrations.php"; $latest = schema_latest(); }
   echo $db, " ", $host, " ", $latest, "\n";' "$APP")
-echo "app: $APP · DB: $DB · host: $HOST · utente web: $WEB_USER"
+BASE="$(php -r 'require $argv[1] . "/config.php"; echo rtrim((string) parse_url($BASE_URL, PHP_URL_PATH), "/");' "$APP" 2>/dev/null)" || BASE=/gallery
+echo "app: $APP · DB: $DB · indirizzo: $HOST$BASE/ · utente web: $WEB_USER"
 
 # ---------------------------------------------------------------------------
 say "Permessi per $WEB_USER"
@@ -219,40 +220,40 @@ say "HTTP senza credenziali (https://$HOST via 127.0.0.1)"
 CURL=(curl -sS -k --max-time 15 --resolve "$HOST:443:127.0.0.1")
 code() { "${CURL[@]}" -o /dev/null -w '%{http_code}' "https://$HOST$1" 2>/dev/null || echo 000; }
 
-for p in /gallery/ /gallery/admin/ /gallery/upload.php /gallery/api/upload.php /gallery/delete.php \
-         /gallery/regen_thumbs.php /gallery/_fpm_check.php /gallery/stats_update.php /gallery/check_files.php /gallery/find_refs.php /gallery/view.php \
-         /gallery/admin/tools.php; do
+for p in $BASE/ $BASE/admin/ $BASE/upload.php $BASE/api/upload.php $BASE/delete.php \
+         $BASE/regen_thumbs.php $BASE/_fpm_check.php $BASE/stats_update.php $BASE/check_files.php $BASE/find_refs.php $BASE/view.php \
+         $BASE/admin/tools.php; do
   c="$(code "$p")"; [ "$c" = 401 ] && ok "$p -> 401" || err "$p -> $c (atteso 401)"
 done
-for p in /gallery/secret.php /gallery/config.php /gallery/_migrations.php /gallery/_images.php /gallery/_archive.php \
-         /gallery/schema.sql /gallery/CHANGES.md /gallery/.htaccess /gallery/apply_root_tasks.sh \
-         /gallery/bench/run.sh /gallery/bench/tests.php /gallery/uploads/ /gallery/thumbs/ \
-         /gallery/_stats.php /gallery/stats/ /gallery/stats/stats.db /gallery/stats/update.log /gallery/stats/files.json /gallery/stats/refs.json \
-         /gallery/_api.php /gallery/_ingest.php /gallery/_telegram.php /gallery/_panel.php /gallery/_editor.php /gallery/_public.php; do
+for p in $BASE/secret.php $BASE/config.php $BASE/_migrations.php $BASE/_images.php $BASE/_archive.php \
+         $BASE/schema.sql $BASE/CHANGES.md $BASE/.htaccess $BASE/apply_root_tasks.sh \
+         $BASE/bench/run.sh $BASE/bench/tests.php $BASE/uploads/ $BASE/thumbs/ \
+         $BASE/_stats.php $BASE/stats/ $BASE/stats/stats.db $BASE/stats/update.log $BASE/stats/files.json $BASE/stats/refs.json \
+         $BASE/_api.php $BASE/_ingest.php $BASE/_telegram.php $BASE/_panel.php $BASE/_editor.php $BASE/_public.php; do
   body="$("${CURL[@]}" -w '\n%{http_code}' "https://$HOST$p" 2>/dev/null)"; c="${body##*$'\n'}"
   if [[ "$c" =~ ^(401|403|404)$ ]] && ! grep -qE '<\?php|API_TOKEN|DB_PATH' <<< "$body"; then ok "$p -> $c"
   else err "$p -> $c (atteso 401/403/404 senza contenuto)"; fi
 done
 SHORT="$(SQ "SELECT short FROM images ORDER BY created_at DESC LIMIT 1")"
 for kind in i t; do
-  read -r c ct < <("${CURL[@]}" -o /dev/null -w '%{http_code} %{content_type}\n' "https://$HOST/gallery/$kind/$SHORT" 2>/dev/null || echo "000 -")
-  [ "$c" = 200 ] && [[ "$ct" == image/* ]] && ok "/gallery/$kind/$SHORT -> 200 $ct" || err "/gallery/$kind/$SHORT -> $c $ct (atteso 200 image/*)"
+  read -r c ct < <("${CURL[@]}" -o /dev/null -w '%{http_code} %{content_type}\n' "https://$HOST$BASE/$kind/$SHORT" 2>/dev/null || echo "000 -")
+  [ "$c" = 200 ] && [[ "$ct" == image/* ]] && ok "$BASE/$kind/$SHORT -> 200 $ct" || err "$BASE/$kind/$SHORT -> $c $ct (atteso 200 image/*)"
 done
 # API: senza token deve rispondere l'app (401 in JSON), non Apache (401 Basic)
 if [ -f "$APP/_api.php" ]; then
-  hdr="$("${CURL[@]}" -o /dev/null -D - "https://$HOST/gallery/api/images.php" 2>/dev/null)"
+  hdr="$("${CURL[@]}" -o /dev/null -D - "https://$HOST$BASE/api/images.php" 2>/dev/null)"
   c="$(awk 'NR==1{print $2}' <<< "$hdr")"
   if grep -qi '^www-authenticate: *basic' <<< "$hdr"; then
     warn "API ancora dietro la password di Apache: ShareX, Flameshot e Telegram non funzionano. Una volta: sudo bash $APP/apply_root_tasks.sh --yes --host $HOST"
-  elif [ "$c" = 503 ]; then ok "/gallery/api/images.php -> 503: API spenta, nessun token"
-  elif [ "$c" = 401 ]; then ok "/gallery/api/images.php senza token -> 401 dall'app (basta il token)"
-  else err "/gallery/api/images.php senza token -> $c (atteso 401)"; fi
-  c="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST -d '{}' "https://$HOST/gallery/api/telegram.php" 2>/dev/null || echo 000)"
-  [[ "$c" =~ ^(401|403|503)$ ]] && ok "/gallery/api/telegram.php senza segreto -> $c" || err "/gallery/api/telegram.php senza segreto -> $c (atteso 401/403/503)"
+  elif [ "$c" = 503 ]; then ok "$BASE/api/images.php -> 503: API spenta, nessun token"
+  elif [ "$c" = 401 ]; then ok "$BASE/api/images.php senza token -> 401 dall'app (basta il token)"
+  else err "$BASE/api/images.php senza token -> $c (atteso 401)"; fi
+  c="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST -d '{}' "https://$HOST$BASE/api/telegram.php" 2>/dev/null || echo 000)"
+  [[ "$c" =~ ^(401|403|503)$ ]] && ok "$BASE/api/telegram.php senza segreto -> $c" || err "$BASE/api/telegram.php senza segreto -> $c (atteso 401/403/503)"
 fi
 # album condivisi e pagine: risponde l'app (404), non la password di Apache
 if [ -f "$APP/_public.php" ]; then
-  for p in /gallery/a/AAAAAAAAAAAAAAAAAAAAAA /gallery/a/AAAAAAAAAAAAAAAAAAAAAA/zip /gallery/a/AAAAAAAAAAAAAAAAAAAAAA/i/AAAAAAAAAAAA /gallery/p/nonesiste /gallery/p/nonesiste.jpg; do
+  for p in $BASE/a/AAAAAAAAAAAAAAAAAAAAAA $BASE/a/AAAAAAAAAAAAAAAAAAAAAA/zip $BASE/a/AAAAAAAAAAAAAAAAAAAAAA/i/AAAAAAAAAAAA $BASE/p/nonesiste $BASE/p/nonesiste.jpg; do
     c="$(code "$p")"
     case "$c" in
       404) ok "$p -> 404 dall'app" ;;
@@ -265,8 +266,8 @@ fi
 if [ "$LATEST" -ge 3 ] && [ -n "$(grep -l make_derived "$APP/_images.php" 2>/dev/null)" ]; then
   WIDE="$(SQ "SELECT short FROM images WHERE width > 640 AND mime <> 'image/gif' ORDER BY created_at DESC LIMIT 1")"
   if [ -n "$WIDE" ]; then
-    read -r c ct < <("${CURL[@]}" -o /dev/null -w '%{http_code} %{content_type}\n' "https://$HOST/gallery/i/$WIDE?w=640" 2>/dev/null || echo "000 -")
-    [ "$c" = 200 ] && [ "$ct" = image/webp ] && ok "/gallery/i/$WIDE?w=640 -> 200 $ct" || err "/gallery/i/$WIDE?w=640 -> $c $ct (atteso 200 image/webp)"
+    read -r c ct < <("${CURL[@]}" -o /dev/null -w '%{http_code} %{content_type}\n' "https://$HOST$BASE/i/$WIDE?w=640" 2>/dev/null || echo "000 -")
+    [ "$c" = 200 ] && [ "$ct" = image/webp ] && ok "$BASE/i/$WIDE?w=640 -> 200 $ct" || err "$BASE/i/$WIDE?w=640 -> $c $ct (atteso 200 image/webp)"
   fi
 fi
 
@@ -280,7 +281,7 @@ if [ "$WRITE_TEST" -eq 1 ]; then
     mv "$T" "$SAVED" || { err "impossibile spostare $TF (servono i permessi di gruppo su thumbs/)"; SAVED=""; }
     if [ -n "$SAVED" ]; then
       trap 'mv -f "$SAVED" "$T" 2>/dev/null' EXIT
-      c="$(code "/gallery/t/$TS")"
+      c="$(code "$BASE/t/$TS")"
       if [ "$c" = 200 ] && [ -s "$T" ] && [ "$(stat -c %U "$T")" = "$WEB_USER" ]; then
         ok "rigenerata da $WEB_USER: $TF ($(stat -c %s "$T") byte, HTTP $c)"
         cmp -s "$T" "$SAVED" && ok "identica all'originale" || ok "diversa dall'originale nei byte (normale se prodotta da codice piu' vecchio)"

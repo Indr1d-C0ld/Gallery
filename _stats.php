@@ -19,7 +19,7 @@
  *   interno   pagine della galleria, oppure tu autenticato senza un'altra
  *             pagina di provenienza: il log registra l'utente anche sulle
  *             immagini pubbliche, perche' il browser manda le credenziali a
- *             tutto /gallery/
+ *             tutto /gallery/ (o il percorso scelto con BASE_PATH)
  *   pagina    una pagina web (ref = host/percorso?query ripulita), anche
  *             quando a guardarla sei tu: e' li' che l'immagine e' incollata
  *   diretto   un browser senza pagina di provenienza: link aperto da un'app
@@ -29,6 +29,8 @@
  *   bot       motori di ricerca, crawler, strumenti (curl, ...)
  * "In uso" = pagina + diretto + servizio, negli ultimi USAGE_DAYS giorni.
  * ========================================================================= */
+
+require_once __DIR__ . '/_images.php';   // base_path()
 
 const USAGE_DAYS        = 30;     // finestra di "in uso": avvisi, filtro, cruscotto
 const STATS_STALE_HOURS = 36;     // oltre: il job notturno non sta girando
@@ -92,8 +94,8 @@ function stats_is_bot(string $ua): bool {
  * con ?w= e ?v=) oppure /gallery/i.php?c=CODICE. null per tutto il resto. */
 function stats_request_short(string $target): ?string {
   [$path, $query] = array_pad(explode('?', $target, 2), 2, '');
-  if (preg_match('~^/gallery/[it]/([A-Za-z0-9_-]{1,64})$~', $path, $m)) return $m[1];
-  if ($path === '/gallery/i.php') {
+  if (preg_match('~^' . base_path() . '/[it]/([A-Za-z0-9_-]{1,64})$~', $path, $m)) return $m[1];
+  if ($path === base_path() . '/i.php') {
     parse_str($query, $q);
     $c = $q['c'] ?? '';
     return is_string($c) && preg_match('~^[A-Za-z0-9_-]{1,64}$~', $c) ? $c : null;
@@ -130,7 +132,7 @@ function stats_norm_ref(string $raw): ?array {
  * esito utile (ok=1 servita: 200, 206, 304; ok=0 non trovata: 404, 410),
  * null per tutto il resto (altre pagine, HEAD, errori, righe illeggibili). */
 function stats_parse_line(string $line, array $ownHosts): ?array {
-  if (strpos($line, ' /gallery/') === false) return null;            // scarto veloce
+  if (strpos($line, ' ' . base_path() . '/') === false) return null;            // scarto veloce
   if (!preg_match('~^\S+ \S+ (\S+) \[(\d{2})/(\w{3})/(\d{4}):[^\]]*\] "GET (\S+) [^"]*" (\d{3}) \S+ '
     . '"((?:[^"\\\\]|\\\\.)*)" "((?:[^"\\\\]|\\\\.)*)"~', $line, $m)) return null;
   [, $user, $d, $mon, $y, $target, $status, $ref, $ua] = $m;
@@ -143,9 +145,9 @@ function stats_parse_line(string $line, array $ownHosts): ?array {
 
   // Apache scrive \" \\ e \xhh nei campi tra virgolette; via i caratteri di controllo
   $r = stats_norm_ref(preg_replace('~[\x00-\x1f\x7f]~', '', stripcslashes($ref)));
-  $own = $r !== null && in_array($r['host'], $ownHosts, true) && preg_match('~^/gallery(/|$)~', $r['path']);
+  $own = $r !== null && in_array($r['host'], $ownHosts, true) && preg_match('~^' . base_path() . '(/|$)~', $r['path']);
   // la pagina pubblica di un'immagine (/p/CODICE) e' una pagina come le altre
-  if ($own && ($user !== '-' || !str_starts_with($r['path'], '/gallery/p/'))) {
+  if ($own && ($user !== '-' || !str_starts_with($r['path'], base_path() . '/p/'))) {
     return [$day, $short, 'interno', '', $ok];
   }
   // Tu, autenticato: conta come "interno", tranne quando l'immagine arriva da
@@ -296,14 +298,17 @@ function usage_text(array $u, ?int $days = USAGE_DAYS, array $word = ['vista', '
 function refs_path(): string { return dirname(stats_path()) . '/refs.json'; }
 
 /* Codici citati in un testo: /gallery/i|t|p/CODICE e i.php?c=CODICE, con uno
- * degli host della galleria oppure senza host. */
+ * degli host della galleria oppure senza host. Se Gallery ha un dominio tutto
+ * suo l'host serve: un semplice /i/CODICE e' del sito che lo scrive. */
 function refs_in_text(string $text, array $hosts): array {
+  $B = base_path();
   $text = str_replace(['\\/', '&amp;', '&#38;'], ['/', '&', '&'], $text);
-  preg_match_all('~([A-Za-z0-9.:-]*)(/gallery/(?:[itp]/[A-Za-z0-9_-]{1,64}(?![A-Za-z0-9_-])|i\.php\?[^\s"\'<>)\]]+))~', $text, $m, PREG_SET_ORDER);
+  preg_match_all('~([A-Za-z0-9.:-]*)(' . $B . '/(?:[itp]/[A-Za-z0-9_-]{1,64}(?![A-Za-z0-9_-])|i\.php\?[^\s"\'<>)\]]+))~', $text, $m, PREG_SET_ORDER);
   $out = [];
   foreach ($m as [, $host, $path]) {
-    if (trim($host, '.:') !== '' && !in_array(strtolower($host), $hosts, true)) continue;
-    $c = stats_request_short(preg_replace('~^/gallery/p/~', '/gallery/i/', $path));
+    $bare = trim($host, '.:') === '';
+    if ($bare ? $B === '' : !in_array(strtolower($host), $hosts, true)) continue;
+    $c = stats_request_short(preg_replace('~^' . $B . '/p/~', $B . '/i/', $path));
     if ($c !== null) $out[$c] = true;
   }
   return array_map('strval', array_keys($out));

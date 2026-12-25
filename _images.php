@@ -13,6 +13,15 @@
  * ========================================================================= */
 require_once __DIR__ . '/config.php';
 
+/* Percorso di Gallery nell'indirizzo, senza barra finale: '/gallery', oppure ''
+ * se ha un dominio tutto suo (BASE_PATH in secret.php). Si ricava da $BASE_URL,
+ * che c'e' anche nei config.php di prima che il percorso fosse configurabile.
+ * Contiene solo / lettere cifre _ e -: si puo' usare cosi' com'e' in una regex. */
+function base_path(): string {
+  global $BASE_URL;
+  return rtrim((string) parse_url($BASE_URL, PHP_URL_PATH), '/');
+}
+
 /* Versione del modo in cui si producono le immagini ridotte (?w=). Entra
  * negli indirizzi degli snippet: va aumentata quando la produzione cambia,
  * cosi' chi le ha in cache per un anno riceve quelle nuove. */

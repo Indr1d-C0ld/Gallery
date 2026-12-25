@@ -20,6 +20,8 @@
 #                   --code /percorso/copia --data /percorso/installazione
 #      --sample     niente dati veri: prepara un archivio di esempio (bench/sample.php)
 #                   e lo cancella alla fine. E' cosi' che le prove girano su GitHub
+#      --path P     percorso di Gallery nell'indirizzo (default /gallery; '/' = un
+#                   dominio tutto suo): le stesse prove, in un'altra posizione
 #      --dir DIR    cartella del banco (default: nuova cartella temporanea)
 #      --keep       non cancellare il banco alla fine (contiene copie delle
 #                   immagini private: ricordarsi di rimuoverlo)
@@ -40,6 +42,7 @@ BENCH=""
 KEEP=0
 SERVE=0
 SAMPLE=""
+BASE=/gallery
 STATS_SRC=""
 
 while [ $# -gt 0 ]; do
@@ -48,10 +51,11 @@ while [ $# -gt 0 ]; do
     --data) DATA="$(cd "${2:?}" && pwd)"; shift ;;
     --dir)  BENCH="${2:?}"; shift ;;
     --sample) SAMPLE=1 ;;
+    --path) BASE="/$(printf '%s' "${2:?}" | sed 's#^/*##; s#/*$##')"; shift ;;
     --keep) KEEP=1 ;;
     --serve) SERVE=1 ;;
     --stats) STATS_SRC="${2:?}"; shift ;;
-    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "opzione sconosciuta: $1" >&2; exit 2 ;;
   esac
   shift
@@ -59,6 +63,9 @@ done
 
 say()  { printf '\033[1m== %s\033[0m\n' "$*"; }
 die()  { printf '\033[31m!! %s\033[0m\n' "$*" >&2; exit 1; }
+
+[ "$BASE" != / ] || BASE=""
+[[ "$BASE" =~ ^(/[A-Za-z0-9_-]+)*$ ]] || die "percorso non valido: $BASE"
 
 # --- Archivio di esempio, al posto di un'installazione vera -------------------
 if [ -n "$SAMPLE" ]; then
@@ -114,21 +121,29 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM      # cosi' anche Ctrl+C e kill passano da cleanup
 
-say "banco: $BENCH"
-mkdir -p "$BENCH/www/gallery" "$BENCH/db" "$BENCH/tools" "$BENCH/log" "$BENCH/sessions" "$BENCH/tmp" "$BENCH/apache" "$BENCH/tgmock/files"
+WWW="$BENCH/www$BASE"
+say "banco: $BENCH${BASE:+ · percorso $BASE}"
+mkdir -p "$WWW" "$BENCH/db" "$BENCH/tools" "$BENCH/log" "$BENCH/sessions" "$BENCH/tmp" "$BENCH/apache" "$BENCH/tgmock/files"
 
 # codice: tutto tranne .claude e i dati
 rsync -a --no-owner --no-group --exclude='.claude' --exclude='_orig_backup_*' --exclude='/secret.php' \
   --exclude='/gallery.db*' --exclude='/uploads/*' --exclude='/thumbs/*' --exclude='/stats/*' \
-  "$CODE"/ "$BENCH/www/gallery"/
+  "$CODE"/ "$WWW"/
 # dati: copia integrale delle immagini e del database
-rsync -a --no-owner --no-group "$DATA/uploads"/ "$BENCH/www/gallery/uploads"/
-rsync -a --no-owner --no-group "$DATA/thumbs"/  "$BENCH/www/gallery/thumbs"/
+rsync -a --no-owner --no-group "$DATA/uploads"/ "$WWW/uploads"/
+rsync -a --no-owner --no-group "$DATA/thumbs"/  "$WWW/thumbs"/
 sqlite3 "file:$REAL_DB?immutable=1" "VACUUM INTO '$BENCH/db/gallery.db'"
 # statistiche d'uso: il job le sostituisce con rename(), quindi il file e' sempre intero
-mkdir -p "$BENCH/www/gallery/stats"
-[ -z "$STATS_SRC" ] || cp "$STATS_SRC" "$BENCH/www/gallery/stats/stats.db"
+mkdir -p "$WWW/stats"
+[ -z "$STATS_SRC" ] || cp "$STATS_SRC" "$WWW/stats/stats.db"
 cp "$HERE/router.php" "$HERE/tests.php" "$HERE/tgmock.php" "$BENCH/tools/"
+# Altra posizione: prove e router sono scritti per /gallery, si traducono qui. Il
+# config.php dell'installazione puo' essere vecchio: si prova quello del codice.
+if [ "$BASE" != /gallery ]; then
+  php -r '[$_, $b] = $argv; foreach (array_slice($argv, 2) as $f) file_put_contents($f, strtr(file_get_contents($f),
+    ["/gallery/" => "$b/", "\\\\/gallery\\\\/" => str_replace("/", "\\\\/", "$b/")]));' "$BASE" "$BENCH/tools/router.php" "$BENCH/tools/tests.php"
+  cp "$CODE/config.sample.php" "$WWW/config.php"
+fi
 
 # porta libera e credenziali usa-e-getta
 PORT="$(php -r '$s = stream_socket_server("tcp://127.0.0.1:0"); echo explode(":", stream_socket_get_name($s, false))[1];')"
@@ -139,14 +154,15 @@ TG_PORT="$(php -r '$s = stream_socket_server("tcp://127.0.0.1:0"); echo explode(
 TG_TOKEN="424242:$(php -r 'echo bin2hex(random_bytes(12));')"
 
 # secret.php del banco (quello reale non viene copiato: punta al DB vero)
-cat > "$BENCH/www/gallery/secret.php" <<PHP
+cat > "$WWW/secret.php" <<PHP
 <?php
 // banco di prova — generato da bench/run.sh, nessun dato reale
 return [
     'API_TOKEN'     => '$TOKEN',
+$( [ "$BASE" = /gallery ] || echo "    'BASE_PATH'     => '${BASE:-/}'," )
     'ALLOWED_HOSTS' => ['127.0.0.1:$PORT'],
     'DB_PATH'       => '$BENCH/db/gallery.db',
-    'STATS_DB'      => '$BENCH/www/gallery/stats/stats.db',
+    'STATS_DB'      => '$WWW/stats/stats.db',
     'ACCESS_LOGS'   => '$BENCH/apache/access.log*',
     'TELEGRAM_BOT_TOKEN' => '$TG_TOKEN',
     'TELEGRAM_API'  => 'http://127.0.0.1:$TG_PORT',
@@ -154,17 +170,17 @@ return [
 PHP
 
 cat > "$BENCH/tools/bench.json" <<JSON
-{"bench":"$BENCH","www":"$BENCH/www/gallery","db":"$BENCH/db/gallery.db",
+{"bench":"$BENCH","www":"$WWW","db":"$BENCH/db/gallery.db",
  "base":"http://127.0.0.1:$PORT","user":"bench","pass":"$PASS","token":"$TOKEN",
  "log":"$BENCH/log/php_errors.log","real_db":"$REAL_DB","real_data":"$DATA",
- "stats_db":"$BENCH/www/gallery/stats/stats.db","apache":"$BENCH/apache","stats_copied":$( [ -n "$STATS_SRC" ] && echo true || echo false ),
+ "stats_db":"$WWW/stats/stats.db","apache":"$BENCH/apache","stats_copied":$( [ -n "$STATS_SRC" ] && echo true || echo false ),
  "tg_token":"$TG_TOKEN","tg_api":"http://127.0.0.1:$TG_PORT","tg_dir":"$BENCH/tgmock",
  "autologin":$( [ "$SERVE" -eq 1 ] && echo true || echo false )}
 JSON
 
 # --- Verifica di isolamento, PRIMA di avviare qualunque cosa ------------------
 say "isolamento"
-EFFECTIVE="$(cd "$BENCH/www/gallery" && php -r '
+EFFECTIVE="$(cd "$WWW" && php -r '
   $_SERVER["HTTP_HOST"] = "127.0.0.1";
   require "config.php";
   foreach ([$DB_PATH, $UPLOADS, $THUMBS, $STATS_DB, $ACCESS_LOGS] as $p) echo realpath(dirname($p)) . "/" . basename($p), "\n";')"
@@ -172,8 +188,8 @@ while read -r p; do
   case "$p" in "$BENCH"/*) echo "  ok  $p" ;; *) die "percorso fuori dal banco: $p" ;; esac
 done <<< "$EFFECTIVE"
 [ -z "$(find "$BENCH" -type l)" ] || die "link simbolici nel banco: $(find "$BENCH" -type l | head -3)"
-grep -q "$REAL_DB" "$BENCH/www/gallery/secret.php" && die "secret.php del banco punta al DB reale"
-grep -q "api.telegram.org" "$BENCH/www/gallery/secret.php" && die "secret.php del banco punta a Telegram vero"
+grep -q "$REAL_DB" "$WWW/secret.php" && die "secret.php del banco punta al DB reale"
+grep -q "api.telegram.org" "$WWW/secret.php" && die "secret.php del banco punta a Telegram vero"
 echo "  ok  nessun link simbolico, secret.php del banco (Telegram finto su 127.0.0.1:$TG_PORT)"
 
 # --- Server --------------------------------------------------------------------
@@ -191,12 +207,12 @@ TGMOCK_DIR="$BENCH/tgmock" TGMOCK_TOKEN="$TG_TOKEN" setsid php -d opcache.enable
   -S "127.0.0.1:$TG_PORT" "$BENCH/tools/tgmock.php" >"$BENCH/log/tgmock.log" 2>&1 &
 TG_PID=$!
 for _ in $(seq 50); do
-  curl -s -o /dev/null "http://127.0.0.1:$PORT/gallery/i.php" && break
+  curl -s -o /dev/null "http://127.0.0.1:$PORT$BASE/i.php" && break
   sleep 0.1
 done
 
 if [ "$SERVE" -eq 1 ]; then
-  say "banco acceso: http://127.0.0.1:$PORT/gallery/  (gia' autenticato)"
+  say "banco acceso: http://127.0.0.1:$PORT$BASE/  (gia' autenticato)"
   echo "   per chiudere: Ctrl+C, oppure  kill $$  (il banco poi si cancella da solo)"
   echo "   log PHP: $BENCH/log/php_errors.log"
   wait "$SERVER_PID" || true

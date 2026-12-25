@@ -931,7 +931,7 @@ group('Statistiche d\'uso: lettura dei log (prove unitarie)', function () {
     $L(1, '10:00:00', '/gallery/i/X', 200, '-', UA_FF, '-', 'HEAD') === null && $L(1, '10:00:00', '/gallery/i/X', 500) === null
     && $L(1, '10:00:00', '/gallery/admin/', 200) === null && stats_parse_line("riga illeggibile /gallery/i/X\n", $own) === null);
   $p = $L(1, '10:00:00', '/gallery/i/X', 404, 'https://example.test/forum/viewtopic.php?t=3');
-  check('riga: 404 da una pagina dello stesso host fuori da /gallery: pagina, non trovata, giorno giusto',
+  if ('/gallery/' !== '/') check('riga: 404 da una pagina dello stesso host fuori da /gallery: pagina, non trovata, giorno giusto',
     $p === [stats_day_ago(2), 'X', 'pagina', 'example.test/forum/viewtopic.php?t=3', 0], json_encode($p));
   check('riga: dalle pagine della galleria, o da te senza provenienza: interno',
     ($L(1, '10:00:00', '/gallery/i/X', 200, 'https://example.test/gallery/admin/?q=x')[2] ?? '') === 'interno'
@@ -1850,7 +1850,7 @@ group('Album condivisi e pagine pubbliche', function () use ($C, $WWW, $TMP) {
   check('pagina dell\'album senza password del pannello: 200', $r['code'] === 200);
   check('  titoli e descrizione, con l\'HTML neutralizzato', str_contains($h, 'Tetti è così') && str_contains($h, '&lt;b&gt;al mare') && !str_contains($h, '<b>al mare'));
   check('  né la privata né le immagini di altri album', !str_contains($h, 'Segreta') && !str_contains($h, 'Estranea') && str_contains($h, '2 immagini'));
-  check('  nessun codice permanente nella pagina', !preg_match('~' . preg_quote($A, '~') . '|' . preg_quote($B, '~') . '|' . preg_quote($P, '~') . '~', $h) && !str_contains($h, '/gallery/i/'));
+  check('  nessun codice permanente nella pagina', !preg_match('~' . preg_quote($A, '~') . '|' . preg_quote($B, '~') . '|' . preg_quote($P, '~') . '~', $h) && !str_contains($h, $C['base'] . '/gallery/i/') && !str_contains($h, '"/gallery/i/'));
   check('  intestazioni: CSP, noindex, niente cache condivisa', str_contains($r['h']['content-security-policy'] ?? '', "default-src 'none'") && str_contains($r['h']['x-robots-tag'] ?? '', 'noindex') && str_contains($r['h']['cache-control'] ?? '', 'private'));
   check('  nessun collegamento o modulo del pannello', !str_contains($h, '/admin') && !str_contains($h, 'name="csrf"'));
   check('  anteprima per le chat: titolo, testo, immagine', str_contains($h, 'property="og:title" content="Vacanze"') && str_contains($h, "$U/o?") && str_contains($h, 'og:image:width'));
@@ -2126,6 +2126,24 @@ group('Integrità degli originali', function () use ($C, $WWW, $TMP) {
 });
 
 /* ======================================================================= */
+group('Percorso configurabile (BASE_PATH)', function () use ($WWW, $TMP) {
+  $d = "$TMP/percorso"; mkdir($d); copy("$WWW/config.sample.php", "$d/config.php"); copy("$WWW/apply_root_tasks.sh", "$d/apply_root_tasks.sh");
+  $sec = fn(?string $p) => file_put_contents("$d/secret.php", '<?php return ' . var_export(['ALLOWED_HOSTS' => ['foto.test']] + ($p === null ? [] : ['BASE_PATH' => $p]), true) . ';');
+  $url = function (?string $p) use ($d, $sec): string { $sec($p); return (string) shell_exec('php -d error_log=/dev/null -r ' . escapeshellarg('require $argv[1]; echo $BASE_URL;') . ' ' . escapeshellarg("$d/config.php") . ' 2>/dev/null'); };
+  $got = array_map($url, [null, '/foto', 'foto/', '/a/b-c', '/', '']);
+  check('assente: /gallery; barre in più o in meno non contano; «/» = dominio intero',
+    $got === ['http://foto.test/gallery', 'http://foto.test/foto', 'http://foto.test/foto', 'http://foto.test/a/b-c', 'http://foto.test', 'http://foto.test'], json_encode($got));
+  check('  valore non valido: resta /gallery', array_map($url, ['/a b', '/x"><i>', '/a/../b', '/a.b']) === array_fill(0, 4, 'http://foto.test/gallery'));
+  $conf = function (?string $p, string $o = '') use ($d, $sec): array { $p === null ? @unlink("$d/secret.php") : $sec($p); exec('bash ' . escapeshellarg("$d/apply_root_tasks.sh") . " --print-conf $o 2>&1", $x, $rc); return [$rc, implode("\n", $x)]; };
+  [$rc, $c] = $conf('/mie/foto');
+  check('conf di Apache: cartella, Alias e percorso scelti', $rc === 0 && str_contains($c, "Alias /mie/foto $d\n") && str_contains($c, "<Directory $d>") && str_contains($c, 'RewriteBase /mie/foto/')
+    && substr_count($c, 'm#^/mie/foto/') === 3 && !str_contains($c, '@') && !str_contains($c, 'm#^/' . 'gallery'), $c);
+  [$rc, $c] = $conf('/');
+  check('  dominio intero: nessun Alias', $rc === 0 && !str_contains($c, "\nAlias") && str_contains($c, "RewriteBase /\n") && substr_count($c, 'm#^/') === 3, $c);
+  check('  --path alla prima installazione; se contraddice secret.php si ferma', str_contains($conf(null, '--path foto')[1], 'RewriteBase /foto/') && $conf('/foto', '--path /altro')[0] === 2 && $conf(null, "--path '/a b'")[0] === 2);
+});
+
+/* ======================================================================= */
 group('Citazioni nei testi (find_refs.php)', function () use ($C, $WWW, $TMP) {
   $host = parse_url($C['base'] ?? '', PHP_URL_HOST) ? parse_url($C['base'], PHP_URL_HOST) . ':' . parse_url($C['base'], PHP_URL_PORT) : (string) ((include "$WWW/secret.php")['ALLOWED_HOSTS'][0]);
   $up = function (string $n, int $w, array $o = []) { [, $j] = upload_json(make_img($n, $w, 300, 'png'), 'image/png', ['folder' => 'Citate', 'title' => $n] + $o); return (string) $j['id']; };
@@ -2139,12 +2157,13 @@ group('Citazioni nei testi (find_refs.php)', function () use ($C, $WWW, $TMP) {
 
   $d = "$TMP/testi"; foreach (["$d/posts/2026", "$d/.backups", "$d/pagine"] as $x) mkdir($x, 0700, true);
   $w = fn(string $f, string $t) => file_put_contents("$d/$f", $t);
+  $H = '/gallery/' === '/' ? "http://$host" : '';   // dominio tutto suo: senza host una citazione non conta
   $w('posts/2026/Uno due.md', "+++\ntitle = \"Titolo \\\"uno\\\" <b>\"\ndate = 2026-01-01\n+++\nTesto ![x](http://$host/gallery/i/$A?w=640) e ancora [link](http://$host/gallery/i/$A).\n");
-  $w('posts/2026/Uno due.en.md', "+++\ntitle = 'Title one'\n+++\n<img src=\"/gallery/t/$A\"> <a href=\"http://$host/gallery/p/$B\">B</a>\n");
+  $w('posts/2026/Uno due.en.md', "+++\ntitle = 'Title one'\n+++\n<img src=\"$H/gallery/t/$A\"> <a href=\"http://$host/gallery/p/$B\">B</a>\n");
   $w('posts/bozza.md', "---\ntitle: Ancora da finire\ndraft: true\n---\n![](http://$host/gallery/i.php?w=640&amp;c=$D)\n");
   $w('posts/altri.md', "# Altri siti\nhttps://esempio.it/gallery/i/$N http://$host/altro/gallery/i/$N http://$host/gallery/a/$N\n");
   $w('.backups/vecchio.md', "http://$host/gallery/i/$N"); $w('posts/copia.md.bak', "http://$host/gallery/i/$N");
-  $w('pagine/index.html', "<title>Pagina &amp; dati</title><script>var u=\"http:\\/\\/$host\\/gallery\\/i\\/$K\";</script><img src='/gallery/i/$P'><img src=/gallery/i/NonCePiu99>");
+  $w('pagine/index.html', "<title>Pagina &amp; dati</title><script>var u=\"http:\\/\\/$host\\/gallery\\/i\\/$K\";</script><img src='$H/gallery/i/$P'><img src=$H/gallery/i/NonCePiu99>");
   $args = ['--name', 'Blog', '--url', 'https://esempio.it/blog/', $d];
 
   [$rc, $out] = $run('--dry-run', ...$args);

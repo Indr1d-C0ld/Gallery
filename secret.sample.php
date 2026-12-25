@@ -13,6 +13,12 @@ return [
     // Domini ammessi per generare i link (protegge da Host header spoofing)
     'ALLOWED_HOSTS' => ['tuo-dominio.tld'],
 
+    // Percorso di Gallery nell'indirizzo, se diverso da /gallery: per esempio
+    // '/foto' per https://tuo-dominio.tld/foto/, oppure '/' se ha un dominio
+    // tutto suo. Lettere, cifre, _ e -. Dopo averlo cambiato va rilanciato
+    // apply_root_tasks.sh, e i link gia' distribuiti smettono di funzionare.
+    // 'BASE_PATH'  => '/foto',
+
     // Percorso del database, se diverso da <cartella-app>/gallery.db.
     //
     // CONSIGLIATO: tenerlo fuori dal docroot. Cosi' la cartella del codice non
