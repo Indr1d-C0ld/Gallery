@@ -290,6 +290,11 @@ installing it. You need PHP with the extensions listed under
 - **Private** images: `/i/` answers 404; they are shared with expiring links
   (`/i/TOKEN`, 22 random characters, revocable).
 
+## Android app
+
+Photos shared from the phone go to Gallery, HEIC and AVIF included, and the link is ready to paste.
+Pair it from the panel: Strumenti, «Collega questo telefono». Sources and build: [app-android](app-android/README.md) (in Italian).
+
 ## Installation
 
 The commands are for Debian and its derivatives, with Gallery in the folder

@@ -872,6 +872,7 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
       <tr><th>Richiesta</th><th>Cosa fa</th><th>Permesso</th></tr>
       <tr><td><code>POST <?= h($B) ?>/api/upload.php</code></td><td>carica: campo <code>img</code>; facoltativi <code>folder</code>, <code>title</code>, <code>alt</code>, <code>private=1</code></td><td>caricare</td></tr>
       <tr><td><code>GET <?= h($B) ?>/api/images.php?q=&amp;folder=&amp;tag=&amp;page=&amp;per=</code></td><td>elenco e ricerca (stessa sintassi della galleria); <code>trash=1</code> il cestino, <code>private=1</code> le private</td><td>leggere; il cestino con modificare</td></tr>
+      <tr><td><code>GET <?= h($B) ?>/api/images.php?what=info</code></td><td>nome e permessi del token, limiti dei file, album ed etichette</td><td>uno qualsiasi; album ed etichette con leggere</td></tr>
       <tr><td><code>GET <?= h($B) ?>/api/image.php?c=CODICE</code></td><td>dettaglio: etichette, uso negli ultimi <?= USAGE_DAYS ?> giorni, link a scadenza</td><td>leggere; i link con condividere</td></tr>
       <tr><td><code>POST …/api/image.php?c=CODICE</code> <code>action=update</code></td><td><code>title</code>, <code>alt</code>, <code>folder</code>, <code>tags</code>, <code>private</code></td><td>modificare</td></tr>
       <tr><td><code>DELETE …/api/image.php?c=CODICE</code></td><td>nel cestino; se è in uso risponde 409, <code>force=1</code> per farlo comunque. <code>action=restore</code> la ripristina</td><td>modificare</td></tr>
@@ -886,7 +887,9 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
     <?php if ($newToken): ?>
     <div class="flash sharebox">Token «<?= h($newToken['name']) ?>» creato. Copialo adesso: non si potrà più rileggere.<br>
       <code class="sharelink"><?= h($newToken['token']) ?></code>
-      <button type="button" class="ghost" data-copy="<?= h($newToken['token']) ?>">copia</button></div>
+      <button type="button" class="ghost" data-copy="<?= h($newToken['token']) ?>">copia</button>
+      <p class="note">Dal telefono, con l'app di Gallery installata:</p>
+      <a class="btn" style="display:inline-block" href="<?= h(android_link($newToken['token'])) ?>">Collega l'app</a></div>
     <?php endif; ?>
     <p class="note">Uno per ogni programma o computer: se uno si perde, si revoca quello e gli altri continuano a funzionare.</p>
     <?php if ($tokens || api_token_ok()): ?>
@@ -918,6 +921,13 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
       </fieldset>
       <label>durata <select name="dur"><?php foreach (TOKEN_DURATIONS as $s => $l): ?><option value="<?= $s ?>"<?= $s === 0 ? ' selected' : '' ?>><?= h($l) ?></option><?php endforeach; ?></select></label>
       <button type="submit">Crea il token</button>
+    </form>
+    <form method="post" class="tokform" id="app"><?= csrf_field() ?>
+      <input type="hidden" name="act" value="token_new"><input type="hidden" name="dur" value="0">
+      <label>App Android: nome del telefono <input type="text" name="name" maxlength="60" required value="Telefono"></label>
+      <?php foreach (API_SCOPES as $k => $_): ?><input type="hidden" name="scope[]" value="<?= h($k) ?>"><?php endforeach; ?>
+      <p class="note">Apri questa pagina dal telefono. Crea un token con tutti i permessi e lo passa all'app; se il telefono si perde, si revoca da qui.</p>
+      <button type="submit">Collega questo telefono</button>
     </form>
   </section>
 

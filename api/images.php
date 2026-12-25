@@ -1,9 +1,12 @@
 <?php
 /* Elenco e ricerca: GET api/images.php?q=&folder=&tag=&page=&per=&trash=1&private=0|1
+ * oppure ?what=info: chi e' il token, limiti, album ed etichette (api_info()).
  * q accetta la stessa sintassi della galleria (folder:, title:, tag:, id:). */
 require_once __DIR__ . "/../_api.php";
-api_auth('read');
+$info = get_str('what') === 'info';
+api_auth($info ? '' : 'read');
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') api_fail(405, 'solo GET');
+if ($info) api_out(200, api_info());
 
 $o = ['q' => get_str('q'), 'tag' => get_str('tag'), 'page' => get_int('page', 1, 1, 100000),
       'per' => get_int('per', 50, 1, 100), 'trash' => get_str('trash') === '1'];

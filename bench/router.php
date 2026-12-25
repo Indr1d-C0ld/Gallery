@@ -49,7 +49,7 @@ function bench_route() {
   if ($authed) $_SERVER['REMOTE_USER'] = $cfg['user'];
 
   // File e cartelle che Apache nega
-  if (preg_match('#^/gallery/(bench(/|$)|stats(/|$)|_orig_backup_|(.*/)?\.)#', $path)) return 404;
+  if (preg_match('#^/gallery/(bench(/|$)|stats(/|$)|app-android(/|$)|_orig_backup_|(.*/)?\.)#', $path)) return 404;
   if (preg_match('#\.(db|db-wal|db-shm|sqlite|sql|md|log|bak|sh)$#', $path)) return 403;
   if (preg_match('#/(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|_public|_access|config)\.php$#', $path)) return 403;
   if (preg_match('#^/gallery/(uploads|thumbs)/.*\.(php|phtml|phar)$#', $path)) return 403;

@@ -283,6 +283,11 @@ installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comand
 - Immagini **private**: `/i/` risponde 404; si condividono con link a
   scadenza (`/i/TOKEN`, 22 caratteri casuali, revocabili).
 
+## App per Android
+
+Le foto condivise dal telefono finiscono in Gallery, anche in HEIC e AVIF, e il link è pronto da incollare.
+Si collega dal pannello, Strumenti, «Collega questo telefono». Sorgenti e compilazione: [app-android](app-android/README.md).
+
 ## Installazione
 
 I comandi sono per Debian e derivate, con Gallery nella cartella

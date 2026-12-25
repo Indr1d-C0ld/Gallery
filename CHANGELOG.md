@@ -4,6 +4,24 @@ Dalla 1.0.0 le versioni hanno un numero, `X.Y.Z`: cambia **X** quando per
 aggiornare bisogna fare qualcosa a mano, **Y** quando arrivano novità, **Z**
 quando ci sono solo correzioni. Prima le voci portavano la data.
 
+## 1.2.0 — 2026-12-25 — App per Android
+
+**Novità.** Un'app nativa per Android (`app-android/`): le foto condivise da
+un'altra app, scelte o scattate finiscono in Gallery, e il link è pronto da
+incollare. HEIC e AVIF si convertono sul telefono. L'invio prosegue in
+sottofondo e riprende quando torna la rete.
+
+**Collegarla.** Nel pannello, Strumenti, «Collega questo telefono»: un token
+solo suo, che si revoca da lì. La password non passa dal telefono.
+
+**API.** `images.php?what=info`: nome e permessi del token, limiti dei file,
+album ed etichette. Il nome di un album tutto privato lo vede solo chi ha il
+permesso «private».
+
+**Da fare all'aggiornamento.** Nulla.
+
+**Banco.** 665 prove sull'archivio di esempio.
+
 ## 1.1.0 — 2026-12-25 — Accesso con passkey
 
 **Novità.** Si può entrare con l'impronta, il volto o il PIN del dispositivo,

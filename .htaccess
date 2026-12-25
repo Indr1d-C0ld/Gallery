@@ -16,8 +16,8 @@ Options -Indexes -MultiViews
   # Questa regola lavora sul percorso e copre qualunque segmento che inizi per
   # punto, a qualsiasi profondita'. Eccezione per .well-known (ACME/certbot).
   RewriteRule (^|/)\.(?!well-known/) - [R=404,L]
-  # backup, banco di prova (si usa da riga di comando), statistiche d'uso
-  RewriteRule ^(_orig_backup_|(bench|stats)(/|$)) - [R=404,L]
+  # backup, banco di prova (si usa da riga di comando), statistiche d'uso, sorgenti dell'app
+  RewriteRule ^(_orig_backup_|(bench|stats|app-android)(/|$)) - [R=404,L]
 
   RewriteRule ^i/([A-Za-z0-9_-]+)$ i.php?c=$1 [L,QSA]
   RewriteRule ^t/([A-Za-z0-9_-]+)$ i.php?c=$1&thumb=1 [L,QSA]

@@ -14,6 +14,7 @@
  *
  *   POST   api/upload.php                     carica (campo img; folder, title, alt, private=1)
  *   GET    api/images.php?q=&folder=&tag=&page=&per=&trash=1&private=0|1
+ *   GET    api/images.php?what=info           chi sono: permessi e limiti; con «leggere», album ed etichette
  *   GET    api/image.php?c=CODICE             dettaglio: etichette, uso, link a scadenza
  *   POST   api/image.php?c=CODICE  action=update   title, alt, folder, tags, private
  *                                  action=trash    (anche DELETE)   force=1 se in uso
@@ -126,13 +127,14 @@ function token_seen(int $id): void {
   }
 }
 
-/* Riconosce chi chiama e pretende il permesso indicato. */
+/* Riconosce chi chiama e pretende il permesso indicato ('' = basta un token valido). */
 function api_auth(string $scope): void {
-  global $API_TOKEN, $API_SCOPES_NOW;
+  global $API_TOKEN, $API_SCOPES_NOW, $API_CALLER;
   $sent = $_SERVER['HTTP_X_API_TOKEN'] ?? '';
   $sent = is_string($sent) ? $sent : '';
   if ($sent !== '' && api_token_ok() && hash_equals((string) $API_TOKEN, $sent)) {
     $API_SCOPES_NOW = array_keys(API_SCOPES);
+    $API_CALLER = ['name' => 'principale', 'expires_at' => null];
     token_seen(0);
     return;
   }
@@ -148,8 +150,38 @@ function api_auth(string $scope): void {
   }
   if ($t['state'] !== 'attivo') api_fail(401, "token {$t['state']}");
   $API_SCOPES_NOW = $t['scopes'];
+  $API_CALLER = $t;
   token_seen((int) $t['id']);
-  api_need($scope);
+  if ($scope !== '') api_need($scope);
+}
+
+/* Che cosa serve a un programma per presentarsi: chi e', che cosa puo' fare,
+ * quanto grande puo' essere un file. Album ed etichette solo a chi puo'
+ * leggere, e senza «private» si contano le sole pubbliche: il nome di un album
+ * tutto privato non deve trapelare. */
+function api_info(): array {
+  global $API_CALLER, $API_SCOPES_NOW, $MAX_BYTES, $MAX_PIXELS, $ALLOWED, $BASE_URL;
+  $exp = $API_CALLER['expires_at'] ?? null;
+  $out = ['ok' => true, 'app' => 'gallery', 'version' => GALLERY_VERSION, 'url' => $BASE_URL,
+          'token' => ['name' => (string) $API_CALLER['name'], 'scopes' => $API_SCOPES_NOW, 'expires_at' => $exp === null ? null : date('c', (int) $exp)],
+          'limits' => ['bytes' => (int) $MAX_BYTES, 'pixels' => (int) $MAX_PIXELS, 'types' => array_keys($ALLOWED)]];
+  if (!api_can('read')) return $out;
+  $see = api_can('private') ? '' : ' AND i.private=0';
+  $out['albums'] = db()->query("SELECT i.folder AS name, COUNT(*) AS n FROM images i
+    WHERE i.deleted_at IS NULL AND COALESCE(i.folder,'') <> ''$see GROUP BY i.folder ORDER BY i.folder COLLATE NOCASE")->fetchAll();
+  $out['tags'] = db()->query("SELECT t.name, COUNT(*) AS n FROM tags t JOIN image_tags it ON it.tag_id = t.id
+    JOIN images i ON i.id = it.image_id AND i.deleted_at IS NULL$see GROUP BY t.id ORDER BY t.name COLLATE NOCASE")->fetchAll();
+  return $out;
+}
+
+/* Collega l'app Android: un tocco dal telefono apre l'app con indirizzo e
+ * token. «intent:» nomina il pacchetto, cosi' un'altra app con lo stesso
+ * schema non riceve il token. */
+const ANDROID_PACKAGE = 'io.github.indr1dc0ld.gallery';
+function android_link(string $token): string {
+  global $BASE_URL;
+  return 'intent://collega?' . http_build_query(['u' => $BASE_URL, 't' => $token], '', '&', PHP_QUERY_RFC3986)
+    . '#Intent;scheme=gallery-app;package=' . ANDROID_PACKAGE . ';end';
 }
 
 function api_can(string $scope): bool {

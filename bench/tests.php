@@ -2020,6 +2020,19 @@ group("Token dell'API con permessi", function () use ($C, $WWW) {
   check('  il dettaglio non dà chiavi di cancellazione né link a scadenza', $r['code'] === 200 && !isset($r['json']['image']['delete']) && !isset($r['json']['image']['shares']) && isset($r['json']['image']['usage']));
   check('leggere + private: le vede', in_array($P, $ids($upr, 'q=Riservatissima'), true) && in_array($P, $ids($upr, 'private=1'), true) && $api($upr, 'GET', "image.php?c=$P")['code'] === 200);
 
+  // --- presentarsi (?what=info), per l'app
+  $i = $api($up, 'GET', 'images.php?what=info')['json'];
+  check('info: chi è, permessi e limiti; con il solo caricare niente album né etichette', ($i['app'] ?? '') === 'gallery' && $i['version'] === GALLERY_VERSION && $i['token'] === ['name' => 'Solo <b>caricare</b>', 'scopes' => ['upload'], 'expires_at' => null]
+    && $i['limits']['bytes'] === 20971520 && in_array('image/webp', $i['limits']['types'], true) && !isset($i['albums']) && !isset($i['tags']), json_encode($i));
+  $send($up, make_img('tok4', 336, 222, 'png'), ['folder' => 'Album segreto', 'private' => '1']);
+  $al = fn(string $tok) => array_column($api($tok, 'GET', 'images.php?what=info')['json']['albums'] ?? [], 'n', 'name');
+  check('  leggere: gli album, ma non il nome di uno tutto privato', isset($al($rd)['Token']) && !isset($al($rd)['Album segreto']) && ($al($all)['Album segreto'] ?? 0) === 1 && strtotime($api($rd, 'GET', 'images.php?what=info')['json']['token']['expires_at']) > time());
+  check('  senza token: 401; POST: 405', $api('', 'GET', 'images.php?what=info')['code'] === 401 && $api($up, 'POST', 'images.php?what=info', ['x' => '1'])['code'] === 405);
+  admin_post(['act' => 'token_new', 'name' => 'Telefono', 'dur' => '0'] + ids_fields(['upload', 'read', 'edit', 'share', 'private'], 'scope'), 'strumenti');
+  $v = browser_get('/gallery/admin/index.php?v=strumenti')['body']; preg_match('~href="intent://collega\?u=([^"&]+)&amp;t=(gal_[\w-]{32})#Intent;scheme=gallery-app;package=io\.github\.indr1dc0ld\.gallery;end"~', $v, $m);
+  check('  collegare il telefono: il collegamento porta indirizzo e un token che funziona, una volta sola', rawurldecode($m[1] ?? '') === $C['base'] . '/gallery' && count($api($m[2] ?? '', 'GET', 'images.php?what=info')['json']['token']['scopes'] ?? []) === 5
+    && str_contains($v, 'Collega questo telefono') && !str_contains(browser_get('/gallery/admin/index.php?v=strumenti')['body'], 'intent://collega'), $m[0] ?? 'manca');
+
   // --- modificare
   $r = $api($ed, 'POST', "image.php?c=$A", ['action' => 'update', 'title' => 'Cambiato']);
   check('modificare: titolo cambiato', $r['code'] === 200 && row($A)['title'] === 'Cambiato' && isset($r['json']['image']['delete']));
