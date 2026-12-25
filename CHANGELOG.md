@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-25 (15) — README in inglese e schermate
+
+**README.** Nuova versione in inglese (`README.en.md`) e schermate in entrambe,
+prese da un archivio di prova. In cima c'è come provare Gallery senza
+installarla.
+
+**Correzione.** Le istruzioni di installazione non dicevano che la cartella deve
+essere `/var/www/html/gallery`, che la password va creata durante
+`apply_root_tasks.sh` e quali cartelle devono essere scrivibili dal server web.
+
+**Da fare all'aggiornamento.** Nulla: il codice non cambia.
+
 ## 2026-12-25 (14) — Prove automatiche su GitHub
 
 **Prove.** A ogni push su `main` e a ogni pull request GitHub controlla la

@@ -2,6 +2,8 @@
 
 [![Prove](https://github.com/Indr1d-C0ld/Gallery/actions/workflows/prove.yml/badge.svg?branch=main)](https://github.com/Indr1d-C0ld/Gallery/actions/workflows/prove.yml)
 
+**Italiano** · [English](README.en.md)
+
 Image host personale in PHP puro + SQLite: upload con thumbnail automatica,
 album, ricerca full-text (FTS5), snippet Markdown/BBCode pronti per i forum,
 pannello di amministrazione, e un tema "provini fotografici / contact sheet"
@@ -11,6 +13,28 @@ Nessun framework, nessun database server, nessuna build. Pensato per un
 singolo utente dietro HTTP Basic Auth, con le sole immagini pubblicamente
 raggiungibili (hotlink) per poterle incollare su forum/siti esterni. A scelta,
 un album si condivide con un link e un'immagine può avere una sua pagina.
+
+![La galleria: album, etichette, ricerca, caricamento e immagini disposte come provini](docs/img/galleria.webp)
+
+| | |
+|---|---|
+| ![Il pannello: griglia di immagini con la scheda di quella scelta](docs/img/pannello.webp) | ![L'editor: una schermata ritagliata, con tre campi coperti in nero](docs/img/editor.webp) |
+| **Pannello.** Il foglio di lavoro, con la scheda: quanto è vista un'immagine e quali pagine la citano. | **Editor.** Si ritaglia o si coprono delle zone, e il link resta lo stesso. |
+| ![Il cruscotto: totali e immagini più viste](docs/img/cruscotto.webp) | ![Al telefono: un album condiviso, la pagina di un'immagine, una ricerca nel tema scuro](docs/img/telefono.webp) |
+| **Cruscotto.** Spazio, uso e immagini più viste. | **Al telefono.** Un album condiviso, la pagina di un'immagine, una ricerca nel tema scuro. |
+
+<sub>Le schermate vengono da un archivio di prova: immagini disegnate, dati inventati.</sub>
+
+## Provarla senza installarla
+
+Con PHP e i comandi elencati in [Prove](#prove), si accende sul proprio computer
+una Gallery con immagini di esempio. Quando la si ferma cancella tutto:
+
+```bash
+git clone https://github.com/Indr1d-C0ld/Gallery.git
+cd Gallery
+bash bench/run.sh --sample --serve
+```
 
 ## Componenti
 
@@ -237,27 +261,34 @@ installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comand
 
 ## Installazione
 
+Per ora il percorso è fisso: la cartella `/var/www/html/gallery` e l'indirizzo
+`/gallery/`. I comandi sono per Debian e derivate.
+
 ```bash
-git clone https://github.com/Indr1d-C0ld/Gallery.git
-cd Gallery
+sudo git clone https://github.com/Indr1d-C0ld/Gallery.git /var/www/html/gallery
+cd /var/www/html/gallery
 
-# 1. Configurazione
-cp config.sample.php config.php
-cp secret.sample.php secret.php     # opzionale: token API, host ammessi
-$EDITOR secret.php
+# 1. Configurazione: in secret.php il proprio dominio (ALLOWED_HOSTS) e
+#    'DB_PATH' => '/var/lib/gallery/gallery.db'
+sudo cp config.sample.php config.php
+sudo cp secret.sample.php secret.php
+sudo chown root:www-data secret.php && sudo chmod 640 secret.php
+sudoedit secret.php
 
-# 2. Database
-mkdir -p uploads thumbs
-php migrate.php
+# 2. Cartelle in cui scrive il server web
+sudo mkdir -p uploads thumbs
+sudo install -d -o www-data -g www-data -m 750 /var/lib/gallery
+sudo chown www-data:www-data uploads thumbs
 
-# 3. Apache — vedi deploy/gallery.conf.sample, poi:
+# 3. Apache, password e database: rispondere «y» quando chiede la password di «admin»
+sudo a2enmod rewrite headers
 sudo bash apply_root_tasks.sh --host tuo-dominio.tld
 
 # 4. Bot Telegram (facoltativo): token da @BotFather in secret.php
 #    ('TELEGRAM_BOT_TOKEN' => '…'), poi nel pannello Strumenti → Collega il webhook
 
 # 5. Statistiche d'uso (facoltative): il server web le legge, non le scrive
-chgrp www-data stats && chmod 2750 stats
+sudo chown "$USER":www-data stats && sudo chmod 2750 stats
 crontab -e    # utente del gruppo adm, che legge i log di Apache:
 # 50 1 * * * umask 027; /usr/bin/php /percorso/gallery/stats_update.php --quiet >> /percorso/gallery/stats/update.log 2>&1
 
