@@ -89,12 +89,14 @@ function api_image(array $r, bool $detail = false): array {
  *   'basic' = chiede ancora la password (manca la regola di gallery.conf),
  *   'token' = risponde l'API (401 in JSON: serve solo il token),
  *   '?'     = non verificabile. */
-function api_apache_state(): string {
+function api_apache_state(): string { return apache_state('/api/images.php'); }
+
+function apache_state(string $path): string {
   global $BASE_URL;
   $p = parse_url($BASE_URL);
   $host = $p['host'] ?? 'localhost';
   $port = $p['port'] ?? (($p['scheme'] ?? 'http') === 'https' ? 443 : 80);
-  $ch = curl_init($BASE_URL . '/api/images.php');
+  $ch = curl_init($BASE_URL . $path);
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 4,
                           CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_RESOLVE => ["$host:$port:127.0.0.1"]]);
   $raw = (string) curl_exec($ch);

@@ -143,7 +143,9 @@ function stats_parse_line(string $line, array $ownHosts): ?array {
 
   // Apache scrive \" \\ e \xhh nei campi tra virgolette; via i caratteri di controllo
   $r = stats_norm_ref(preg_replace('~[\x00-\x1f\x7f]~', '', stripcslashes($ref)));
-  if ($r !== null && in_array($r['host'], $ownHosts, true) && preg_match('~^/gallery(/|$)~', $r['path'])) {
+  $own = $r !== null && in_array($r['host'], $ownHosts, true) && preg_match('~^/gallery(/|$)~', $r['path']);
+  // la pagina pubblica di un'immagine (/p/CODICE) e' una pagina come le altre
+  if ($own && ($user !== '-' || !str_starts_with($r['path'], '/gallery/p/'))) {
     return [$day, $short, 'interno', '', $ok];
   }
   // Tu, autenticato: conta come "interno", tranne quando l'immagine arriva da

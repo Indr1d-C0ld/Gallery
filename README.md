@@ -7,19 +7,22 @@ con supporto a chiaro/scuro (automatico o a scelta manuale).
 
 Nessun framework, nessun database server, nessuna build. Pensato per un
 singolo utente dietro HTTP Basic Auth, con le sole immagini pubblicamente
-raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
+raggiungibili (hotlink) per poterle incollare su forum/siti esterni. A scelta,
+un album si condivide con un link e un'immagine può avere una sua pagina.
 
 ## Componenti
 
 | Percorso | Ruolo |
 |---|---|
 | `index.php` | galleria: griglia "contact sheet", album (con panoramica e copertine), etichette, ricerca, lightbox, caricamento (più file, incolla, trascina) |
-| `admin/index.php` | pannello: foglio di lavoro a griglia con scheda laterale, azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
+| `admin/index.php` | pannello: foglio di lavoro a griglia con scheda laterale, azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci, condivisione), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
 | `admin/tools.php` | configurazioni pronte con il token: ShareX (`.sxcu`) e script per Flameshot |
 | `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); dati nascosti tolti, doppioni riconosciuti |
 | `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza |
 | `api/telegram.php` | webhook del bot Telegram: una foto mandata al bot torna indietro come link |
 | `i.php` | consegna immagine, miniatura (`/t/`), versioni ridotte (`?w=`) e link a scadenza (`/i/TOKEN`), con ETag/Cache-Control |
+| `album.php` | album condiviso (`/a/TOKEN`): pagina, immagini, password, ZIP |
+| `page.php` | pagina pubblica di un'immagine (`/p/CODICE`), con l'anteprima per chat e social |
 | `view.php` | consegna dietro login, per le immagini private e quelle nel cestino |
 | `delete.php` | sposta nel cestino via chiave di cancellazione (capability, non richiede login) |
 | `_images.php` | pipeline unica delle immagini: miniature, versioni ridotte, orientamento EXIF, pulizia dei dati nascosti, snippet |
@@ -27,6 +30,7 @@ raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
 | `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, pulizia dei dati nascosti, doppioni, salvataggio; sostituzione, ritaglio e zone coperte a link invariato |
 | `_panel.php` | foglio di lavoro del pannello: tessere, scheda laterale, risposte JSON alle azioni |
 | `_editor.php` | editor della scheda: ritaglio e zone coperte |
+| `_public.php` | link degli album, password, ZIP, pagine pubbliche |
 | `_api.php` / `_telegram.php` | autenticazione e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
@@ -111,6 +115,31 @@ sostituisce allo stesso link.
   Maiuscole e frecce per ridimensionarlo, con Ctrl un pixel alla volta, Canc per
   toglierlo, Ctrl+Z per annullare. L'editor richiede JavaScript.
 
+**Condividere un album.** Nella vista Album, «Crea il link» dà un indirizzo
+(`/a/TOKEN`) da mandare a chi si vuole, che si apre senza la password del
+pannello. Si sceglie la durata (da un giorno a 90, o senza scadenza), una
+password, se si può scaricare tutto in ZIP e se mostrare anche le immagini
+private, altrimenti nascoste. Un album può avere più link, ognuno con le sue
+condizioni; si revocano dalla stessa vista o da Link.
+
+- **Segue l'album.** Chi ha il link vede nome, descrizione, titoli e testi, e
+  anche le immagini aggiunte dopo. Se l'album cambia nome il link vale ancora;
+  se si unisce a un altro o si scioglie, viene revocato.
+- **La scadenza vale davvero.** Nell'album le immagini hanno indirizzi propri di
+  quel link, da cui non si risale a quello permanente `/i/CODICE`: finito il
+  link, finiscono anche loro. Restano le copie già scaricate, e fino a un'ora
+  quelle nella memoria del browser.
+- **Password.** Si conserva solo cifrata, quindi non si può rileggere. Dopo dieci
+  errori il link non accetta altri tentativi per un quarto d'ora; chi era già
+  entrato continua.
+- **ZIP.** Gli originali, con il titolo come nome, senza file temporanei sul
+  server; fino a 2 GB.
+
+**Pagina di un'immagine.** Dalla scheda si accende `/p/CODICE`: l'immagine con
+titolo e testo alternativo. Incollata in una chat o in un social mostra
+l'anteprima. È spenta finché non la si accende, perché chi conosce solo
+`/i/CODICE` non deve poter leggere il titolo. Le private non possono averla.
+
 ## Prove
 
 ```bash
@@ -124,7 +153,9 @@ Per provare codice nuovo sui dati di un'installazione esistente:
 ## Sicurezza
 
 - Tutta l'app dietro **HTTP Basic Auth**; solo `i.php` (e le route `/i/`, `/t/`)
-  restano pubbliche per l'hotlink — vedi `deploy/gallery.conf.sample`.
+  restano pubbliche per l'hotlink — vedi `deploy/gallery.conf.sample`. Sono
+  pubblici anche `/a/TOKEN` (album condivisi, 22 caratteri casuali) e
+  `/p/CODICE` (solo per le immagini che hanno la pagina accesa).
 - **CSRF** su upload e azioni admin; **CSP**/`X-Frame-Options`/`nosniff` sulle
   pagine applicative; `uploads/` e `thumbs/` non eseguono PHP.
 - MIME validato via `finfo` (whitelist jpeg/png/gif/webp — niente SVG);
@@ -173,6 +204,12 @@ Le statistiche d'uso vengono dai log di Apache, letti di notte da
 `stats_update.php`: nessuna scrittura nel percorso pubblico delle immagini,
 nessun indirizzo IP conservato. Senza il job il pannello funziona lo stesso,
 solo senza dati d'uso.
+
+**Aggiornamento da una versione precedente al 25/12/2026 (10):** gli album
+condivisi e le pagine delle immagini richiedono la nuova conf di Apache. Basta
+rilanciare `sudo bash apply_root_tasks.sh --yes --host tuo-dominio.tld`; fino
+ad allora chi apre quei link si vede chiedere la password, e il pannello lo
+segnala.
 
 ## Requisiti
 

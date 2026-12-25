@@ -216,7 +216,7 @@ for p in /gallery/secret.php /gallery/config.php /gallery/_migrations.php /galle
          /gallery/schema.sql /gallery/CHANGES.md /gallery/.htaccess /gallery/apply_root_tasks.sh \
          /gallery/bench/run.sh /gallery/bench/tests.php /gallery/uploads/ /gallery/thumbs/ \
          /gallery/_stats.php /gallery/stats/ /gallery/stats/stats.db /gallery/stats/update.log \
-         /gallery/_api.php /gallery/_ingest.php /gallery/_telegram.php /gallery/_panel.php /gallery/_editor.php; do
+         /gallery/_api.php /gallery/_ingest.php /gallery/_telegram.php /gallery/_panel.php /gallery/_editor.php /gallery/_public.php; do
   body="$("${CURL[@]}" -w '\n%{http_code}' "https://$HOST$p" 2>/dev/null)"; c="${body##*$'\n'}"
   if [[ "$c" =~ ^(401|403|404)$ ]] && ! grep -qE '<\?php|API_TOKEN|DB_PATH' <<< "$body"; then ok "$p -> $c"
   else err "$p -> $c (atteso 401/403/404 senza contenuto)"; fi
@@ -236,6 +236,17 @@ if [ -f "$APP/_api.php" ]; then
   else err "/gallery/api/images.php senza token -> $c (atteso 401)"; fi
   c="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST -d '{}' "https://$HOST/gallery/api/telegram.php" 2>/dev/null || echo 000)"
   [[ "$c" =~ ^(401|403|503)$ ]] && ok "/gallery/api/telegram.php senza segreto -> $c" || err "/gallery/api/telegram.php senza segreto -> $c (atteso 401/403/503)"
+fi
+# album condivisi e pagine: risponde l'app (404), non la password di Apache
+if [ -f "$APP/_public.php" ]; then
+  for p in /gallery/a/AAAAAAAAAAAAAAAAAAAAAA /gallery/a/AAAAAAAAAAAAAAAAAAAAAA/zip /gallery/a/AAAAAAAAAAAAAAAAAAAAAA/i/AAAAAAAAAAAA /gallery/p/nonesiste /gallery/p/nonesiste.jpg; do
+    c="$(code "$p")"
+    case "$c" in
+      404) ok "$p -> 404 dall'app" ;;
+      401) warn "$p -> 401: gli album condivisi non si aprono da fuori. Una volta: sudo bash $APP/apply_root_tasks.sh --yes" ;;
+      *)   err "$p -> $c (atteso 404)" ;;
+    esac
+  done
 fi
 # versione ridotta: la query string deve passare l'accesso pubblico di Apache
 if [ "$LATEST" -ge 3 ] && [ -n "$(grep -l make_derived "$APP/_images.php" 2>/dev/null)" ]; then

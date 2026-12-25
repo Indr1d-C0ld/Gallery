@@ -11,15 +11,20 @@ Options -Indexes -MultiViews
   RewriteBase /gallery/
   RewriteRule ^i/([A-Za-z0-9_-]+)$ i.php?c=$1 [L,QSA]
   RewriteRule ^t/([A-Za-z0-9_-]+)$ i.php?c=$1&thumb=1 [L,QSA]
+  RewriteRule ^a/([A-Za-z0-9_-]{22})$ album.php?k=$1 [L,QSA]
+  RewriteRule ^a/([A-Za-z0-9_-]{22})/(zip|o)$ album.php?k=$1&m=$2 [L,QSA]
+  RewriteRule ^a/([A-Za-z0-9_-]{22})/([it])/([A-Za-z0-9_-]{12})$ album.php?k=$1&m=$2&f=$3 [L,QSA]
+  RewriteRule ^p/([A-Za-z0-9_-]+)$ page.php?c=$1 [L,QSA]
+  RewriteRule ^p/([A-Za-z0-9_-]+)\.jpg$ page.php?c=$1&m=o [L,QSA]
 </IfModule>
 
 # --- File che non devono MAI essere serviti --------------------------------
 <FilesMatch "\.(db|db-wal|db-shm|sqlite|sql|md|log|bak|sh)$">
   Require all denied
 </FilesMatch>
-<FilesMatch "^(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|config)\.php$">
+<FilesMatch "^(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|_public|config)\.php$">
   # config.php e i file che iniziano con _ (_theme, _images, _migrations,
-  # _archive, _stats, _ingest, _api, _telegram, _panel, _editor) sono include:
+  # _archive, _stats, _ingest, _api, _telegram, _panel, _editor, _public) sono include:
   # nessun output utile se aperti, secret.php contiene i segreti.
   # Meglio negarli comunque.
   Require all denied

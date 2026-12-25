@@ -423,8 +423,12 @@ function render_scaled(string $src, string $dst, string $mime, string $out, int 
   $th = max(1, (int)round($oh * $scale));
 
   $res = imagecreatetruecolor($tw, $th);
-  imagealphablending($res, false);
-  imagesavealpha($res, true);
+  if ($out === 'image/jpeg') {                 // niente trasparenza: fondo bianco, non nero
+    imagefill($res, 0, 0, imagecolorallocate($res, 255, 255, 255));
+  } else {
+    imagealphablending($res, false);
+    imagesavealpha($res, true);
+  }
   imagecopyresampled($res, $img, 0, 0, 0, 0, $tw, $th, $ow, $oh);
   imagedestroy($img);
 
@@ -662,10 +666,15 @@ function derived_path(string $filename, int $w): string {
   return thumb_path($filename) . '.w' . $w . '.webp';
 }
 
+/* Anteprima per chat e social: JPEG, perche' non tutti leggono il WebP. */
+const PREVIEW_SIDE = 1200;
+function preview_path(string $filename): string { return thumb_path($filename) . '.og.jpg'; }
+
 /* Toglie le versioni ridotte di un file (si rigenerano alla richiesta). */
 function remove_derived(string $filename): int {
   $n = 0;
   foreach (glob(thumb_path($filename) . '.w*.webp') ?: [] as $f) $n += (int) @unlink($f);
+  $n += (int) @unlink(preview_path($filename));
   return $n;
 }
 
@@ -753,12 +762,15 @@ function ui_thumb_url(array $r): string {
  * proporzione, altrimenti viene ingrandita e si vede sfocata. */
 function ui_srcset(array $r, int $box = 290): string {
   global $BASE_URL;
-  $w = (int) $r['width']; $h = max(1, (int) $r['height']);
+  $w = (int) $r['width'];
   $ws = derived_widths_for($w, (string) $r['mime']);
   if (!$ws) return '';
   $u = $BASE_URL . '/' . (ui_hidden($r) ? 'view.php' : 'i.php') . '?c=' . $r['short'] . '&v=' . image_version((string) $r['filename']) . '&w=';
   $set = implode(', ', array_map(fn($x) => $u . $x . ' ' . $x . 'w', $ws));
-  return ' srcset="' . htmlspecialchars($set, ENT_QUOTES) . '" sizes="' . (int) ceil($box * max(1, $w / $h)) . 'px"';
+  return ' srcset="' . htmlspecialchars($set, ENT_QUOTES) . '" sizes="' . shot_box($r, $box) . 'px"';
+}
+function shot_box(array $r, int $box = 290): int {
+  return (int) ceil($box * max(1, (int) $r['width'] / max(1, (int) $r['height'])));
 }
 function ui_full_url(array $r): string {
   global $BASE_URL;
@@ -774,7 +786,7 @@ function ui_full_url(array $r): string {
  * $cache: 'public' (i.php: immutabile solo con la ?v= giusta, altrimenti un
  * giorno), 'private' (view.php, dietro login), oppure un
  * intero: i secondi che restano a un link a scadenza (nessuna cache oltre). */
-function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): void {
+function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public', string $name = ''): void {
   global $USE_THUMBS;
   $fname = $r['filename'];
   $mime  = $r['mime'];
@@ -784,7 +796,8 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
 
   $serve_path = $full_path;
   $serve_mime = $mime;
-  $serve_name = $fname;
+  $name = $name !== '' ? $name : $fname;
+  $serve_name = $name;
   $fallback   = false;     // chiesta una versione ridotta, servito l'originale per ripiego
 
   // Miniatura: se manca prova a generarla, altrimenti l'originale
@@ -793,7 +806,7 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
     if (is_file($thumb_path)) {
       $serve_path = $thumb_path;
       $serve_mime = file_mime($thumb_path, $mime);
-      if ($serve_mime === 'image/webp') $serve_name = pathinfo($fname, PATHINFO_FILENAME) . '.webp';
+      if ($serve_mime === 'image/webp') $serve_name = pathinfo($name, PATHINFO_FILENAME) . '.webp';
     }
   }
 
@@ -808,7 +821,7 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
     } elseif (is_file($dpath)) {
       $serve_path = $dpath;
       $serve_mime = 'image/webp';
-      $serve_name = pathinfo($fname, PATHINFO_FILENAME) . '.w' . $dw . '.webp';
+      $serve_name = pathinfo($name, PATHINFO_FILENAME) . '.w' . $dw . '.webp';
     } else {
       $fallback = true;    // GD occupato o in errore: per ora l'originale
     }
@@ -834,6 +847,8 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
   } elseif ($cache === 'private') {
     header("Cross-Origin-Resource-Policy: same-origin");
     header("Cache-Control: private, max-age=3600");
+  } elseif (str_starts_with((string) $cache, 'album:')) {
+    album_cache((string) $cache);
   } else {
     // link a scadenza: chi lo apre puo' incollarlo altrove (anteprime di
     // Telegram, forum), ma nessuna cache deve tenerlo oltre la scadenza
@@ -842,7 +857,34 @@ function send_image(array $r, bool $wantThumb, int $wantW, $cache = 'public'): v
     header("X-Robots-Tag: noindex, nofollow");
   }
 
-  // ETag/Last-Modified per cache efficiente
+  send_body($serve_path);
+}
+
+/* Album condiviso ("album:SECONDI" che restano): solo per la pagina
+ * dell'album, e mai in memoria oltre la scadenza. */
+function album_cache(string $cache): void {
+  header("Cross-Origin-Resource-Policy: same-origin");
+  header("Cache-Control: private, max-age=" . max(0, min((int) substr($cache, 6), 3600)));
+  header("X-Robots-Tag: noindex, nofollow");
+}
+
+/* Anteprima JPEG (lato lungo PREVIEW_SIDE), prodotta una volta sola. */
+function send_preview(array $r, string $cache): void {
+  $src = upload_path($r['filename']); $dst = preview_path($r['filename']);
+  if (is_file($src) && !is_file($dst)) {
+    gd_job('anteprima di ' . basename($src), fn() => render_scaled($src, $dst, $r['mime'], 'image/jpeg', PREVIEW_SIDE, PREVIEW_SIDE, 82));
+  }
+  clearstatcache(true, $dst);
+  if (!is_file($dst)) { http_response_code(is_file($src) ? 503 : 404); exit; }
+  header('Content-Type: image/jpeg');
+  header('Content-Disposition: inline; filename="anteprima.jpg"');
+  header('X-Content-Type-Options: nosniff');
+  if ($cache === 'public') header('Cache-Control: public, max-age=86400'); else album_cache($cache);
+  send_body($dst);
+}
+
+/* Corpo della risposta, con ETag e 304; termina la richiesta. */
+function send_body(string $serve_path): void {
   $mtime = @filemtime($serve_path) ?: time();
   $etag  = '"' . sha1($serve_path . '|' . $mtime . '|' . filesize($serve_path)) . '"';
   header("ETag: " . $etag);

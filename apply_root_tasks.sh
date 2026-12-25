@@ -78,6 +78,8 @@ read -r -d '' NEW_CONF <<'EOF' || true
 # perche' ShareX, Flameshot e il webhook di Telegram non hanno la password:
 # ognuno verifica da se' il suo token in intestazione (X-Api-Token, oppure
 # X-Telegram-Bot-Api-Secret-Token). Solo questi quattro file, per nome.
+# 2026-12: pubblici anche gli album condivisi (/a/TOKEN) e le pagine delle
+# immagini (/p/CODICE), che si accendono una per una dal pannello.
 
 <Directory /var/www/html/gallery>
     Options -Indexes -MultiViews
@@ -87,6 +89,11 @@ read -r -d '' NEW_CONF <<'EOF' || true
     RewriteBase /gallery/
     RewriteRule ^i/([A-Za-z0-9_-]+)$ i.php?c=$1 [L,QSA]
     RewriteRule ^t/([A-Za-z0-9_-]+)$ i.php?c=$1&thumb=1 [L,QSA]
+    RewriteRule ^a/([A-Za-z0-9_-]{22})$ album.php?k=$1 [L,QSA]
+    RewriteRule ^a/([A-Za-z0-9_-]{22})/(zip|o)$ album.php?k=$1&m=$2 [L,QSA]
+    RewriteRule ^a/([A-Za-z0-9_-]{22})/([it])/([A-Za-z0-9_-]{12})$ album.php?k=$1&m=$2&f=$3 [L,QSA]
+    RewriteRule ^p/([A-Za-z0-9_-]+)$ page.php?c=$1 [L,QSA]
+    RewriteRule ^p/([A-Za-z0-9_-]+)\.jpg$ page.php?c=$1&m=o [L,QSA]
 
     AuthType Basic
     AuthName "Gallery - Accesso riservato"
@@ -95,6 +102,9 @@ read -r -d '' NEW_CONF <<'EOF' || true
     <RequireAny>
         # pubblico: la consegna delle immagini (anche i link a scadenza /i/TOKEN)
         Require expr %{REQUEST_URI} =~ m#^/gallery/(i\.php$|i/[A-Za-z0-9_-]+$|t/[A-Za-z0-9_-]+$)#
+        # pubblico: album condivisi (/a/TOKEN) e pagine delle immagini (/p/CODICE);
+        # token, scadenza e password li controllano album.php e page.php
+        Require expr %{REQUEST_URI} =~ m#^/gallery/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#
         # API: niente password, ogni script chiede il suo token in intestazione
         Require expr %{REQUEST_URI} =~ m#^/gallery/api/(upload|images|image|telegram)\.php$#
         # tutto il resto: credenziali

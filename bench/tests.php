@@ -1825,6 +1825,144 @@ group('Pannello: ritaglio e zone coperte', function () use ($C, $WWW, $TMP) {
   check('nessun file temporaneo', !glob("$C[bench]/tmp/gal*") && !glob("$WWW/thumbs/*.tmp-*"), json_encode(glob("$C[bench]/tmp/*")));
 });
 
+group('Album condivisi e pagine pubbliche', function () use ($C, $WWW, $TMP) {
+  $up = function (string $n, array $o) { [, $j] = upload_json(make_img($n, $o['w'] ?? 900, $o['h'] ?? 600, $o['fmt'] ?? 'jpg'), 'image/' . (($o['fmt'] ?? 'jpg') === 'jpg' ? 'jpeg' : $o['fmt']), ['folder' => $o['folder'] ?? 'Vacanze', 'title' => $o['title'] ?? '', 'alt' => $o['alt'] ?? '']); return $j['id'] ?? ''; };
+  $A = $up('ac1', ['title' => 'Molo: "sera" / 1', 'alt' => 'Il molo al tramonto']);
+  $B = $up('ac2', ['w' => 1500, 'h' => 700, 'fmt' => 'png', 'title' => 'Tetti è così']);
+  $P = $up('ac3', ['w' => 640, 'title' => 'Segreta']);
+  $X = $up('ac4', ['w' => 500, 'folder' => 'Altro album', 'title' => 'Estranea']);
+  admin_post(['act' => 'private', 'short' => $P, 'on' => '1']);
+  admin_post(['act' => 'album_meta', 'name' => 'Vacanze', 'description' => "Tre giorni <b>al mare</b>", 'cover' => $A, 'position' => '']);
+  $mk = function (array $o = []) {
+    $r = admin_post($o + ['act' => 'album_share', 'name' => 'Vacanze', 'dur' => '604800', 'zip' => '1'], 'album');
+    return (string) q1("SELECT token FROM album_links ORDER BY rowid DESC LIMIT 1");
+  };
+  $n0 = (int) q1("SELECT COUNT(*) FROM album_links");
+  $T = $mk(); $U = "/gallery/a/$T";
+  check('link creato dal pannello: 22 caratteri, e mostrato', strlen($T) === 22 && str_contains(browser_get('/gallery/admin/index.php?v=album')['body'], $U));
+  admin_post(['act' => 'album_share', 'name' => 'Inesistente', 'dur' => '604800']); admin_post(['act' => 'album_share', 'name' => 'Vacanze', 'dur' => '12345']); admin_post(['act' => 'album_share', 'name' => '', 'dur' => '0']);
+  check('album inesistente, durata non ammessa, «senza album»: nessun link', (int) q1("SELECT COUNT(*) FROM album_links") === $n0 + 1);
+  check('senza CSRF: 419', browser_post('/gallery/admin/index.php', ['act' => 'album_share', 'name' => 'Vacanze', 'dur' => '0'])['code'] === 419);
+
+  // --- pagina, senza credenziali
+  $r = req('GET', $U); $h = $r['body'];
+  check('pagina dell\'album senza password del pannello: 200', $r['code'] === 200);
+  check('  titoli e descrizione, con l\'HTML neutralizzato', str_contains($h, 'Tetti è così') && str_contains($h, '&lt;b&gt;al mare') && !str_contains($h, '<b>al mare'));
+  check('  né la privata né le immagini di altri album', !str_contains($h, 'Segreta') && !str_contains($h, 'Estranea') && str_contains($h, '2 immagini'));
+  check('  nessun codice permanente nella pagina', !preg_match('~' . preg_quote($A, '~') . '|' . preg_quote($B, '~') . '|' . preg_quote($P, '~') . '~', $h) && !str_contains($h, '/gallery/i/'));
+  check('  intestazioni: CSP, noindex, niente cache condivisa', str_contains($r['h']['content-security-policy'] ?? '', "default-src 'none'") && str_contains($r['h']['x-robots-tag'] ?? '', 'noindex') && str_contains($r['h']['cache-control'] ?? '', 'private'));
+  check('  nessun collegamento o modulo del pannello', !str_contains($h, '/admin') && !str_contains($h, 'name="csrf"'));
+  check('  anteprima per le chat: titolo, testo, immagine', str_contains($h, 'property="og:title" content="Vacanze"') && str_contains($h, "$U/o?") && str_contains($h, 'og:image:width'));
+  preg_match_all('~' . preg_quote($U, '~') . '/i/([A-Za-z0-9_-]{12})\?v=~', $h, $m); $ids = array_values(array_unique($m[1]));
+  check('  due immagini, con indirizzi propri del link', count($ids) === 2);
+  $r = req('GET', "$U/i/{$ids[0]}");
+  check('originale: identico al file, nome leggibile, senza codice', $r['code'] === 200 && in_array(sha1($r['body']), [sha1_file("$WWW/uploads/" . row($A)['filename']), sha1_file("$WWW/uploads/" . row($B)['filename'])], true)
+    && !str_contains($r['h']['content-disposition'] ?? '', $A) && !str_contains($r['h']['content-disposition'] ?? '', $B), $r['h']['content-disposition'] ?? '');
+  check('  in memoria al massimo un\'ora, solo per questa pagina', preg_match('~private, max-age=(\d+)~', $r['h']['cache-control'] ?? '', $mm) && $mm[1] <= 3600 && ($r['h']['cross-origin-resource-policy'] ?? '') === 'same-origin');
+  check('miniatura e versione ridotta', str_starts_with(req('GET', "$U/t/{$ids[0]}")['h']['content-type'] ?? '', 'image/') && str_starts_with(req('GET', "$U/i/{$ids[0]}?w=480")['h']['content-type'] ?? '', 'image/'));
+  check('304 con lo stesso ETag', req('GET', "$U/i/{$ids[0]}", ['headers' => ['If-None-Match: ' . ($r['h']['etag'] ?? '')]])['code'] === 304);
+  $o = req('GET', "$U/o"); $gi = @getimagesizefromstring($o['body']);
+  check('anteprima: JPEG', $o['code'] === 200 && ($gi['mime'] ?? '') === 'image/jpeg' && max($gi[0], $gi[1]) <= 1200);
+  $T2 = $mk(['private' => '1', 'dur' => '0']);
+  $h2 = req('GET', "/gallery/a/$T2")['body'];
+  check('con «anche le private»: tre immagini', str_contains($h2, 'Segreta') && str_contains($h2, '3 immagini'));
+  check('  senza scadenza', q1("SELECT expires_at FROM album_links WHERE token=?", [$T2]) === null);
+  check('gli indirizzi di un link non valgono per un altro', req('GET', "/gallery/a/$T2/i/{$ids[0]}")['code'] === 404);
+  preg_match('~/i/([A-Za-z0-9_-]{12})\?v=[^"]*" data-title="Segreta"~', $h2, $m);
+  check('  la privata si vede solo dal link che la comprende', !empty($m[1]) && req('GET', "/gallery/a/$T2/i/{$m[1]}")['code'] === 200 && req('GET', "$U/i/{$m[1]}")['code'] === 404 && req('GET', "/gallery/i/$P")['code'] === 404);
+  check('un codice permanente non vale come indirizzo', req('GET', "$U/i/" . str_pad($A, 12, 'A'))['code'] === 404);
+
+  // --- ZIP
+  $r = req('GET', "$U/zip"); $zf = "$TMP/album.zip"; file_put_contents($zf, $r['body']);
+  check('ZIP: 200, lunghezza dichiarata esatta', $r['code'] === 200 && (int) ($r['h']['content-length'] ?? 0) === strlen($r['body']) && str_contains($r['h']['content-disposition'] ?? '', 'Vacanze.zip'));
+  $z = new ZipArchive(); $okz = $z->open($zf, ZipArchive::CHECKCONS) === true; $names = []; $sums = [];
+  for ($i = 0; $okz && $i < $z->numFiles; $i++) { $names[] = $z->getNameIndex($i); $sums[] = sha1((string) $z->getFromIndex($i)); }
+  $want = [sha1_file("$WWW/uploads/" . row($A)['filename']), sha1_file("$WWW/uploads/" . row($B)['filename'])]; sort($want); $got = $sums; sort($got);
+  check('  si apre, contiene i due originali identici', $okz && $got === $want, json_encode($names));
+  check('  nomi leggibili, accenti compresi, senza caratteri vietati né codici', in_array('001 - Tetti è così.png', $names, true) && in_array('002 - Molo sera 1.jpg', $names, true), json_encode($names, JSON_UNESCAPED_UNICODE));
+  exec('unzip -t ' . escapeshellarg($zf) . ' 2>&1', $uo, $rc); if ($rc !== 127) check('  «unzip -t» non trova errori', $rc === 0, implode(' ', array_slice($uo, -2)));
+  $T3 = $mk(['zip' => '0']);
+  check('link senza ZIP: niente pulsante, 404', !str_contains(req('GET', "/gallery/a/$T3")['body'], '/zip') && req('GET', "/gallery/a/$T3/zip")['code'] === 404);
+
+  // --- password
+  $W = $mk(['password' => 'pesce-lesso 7']); $V = "/gallery/a/$W";
+  $r = req('GET', $V);
+  check('con password: la pagina la chiede e non dice di che album si tratta', $r['code'] === 200 && str_contains($r['body'], 'type="password"') && !str_contains($r['body'], 'Vacanze') && !str_contains($r['body'], 'Tetti') && !str_contains($r['body'], 'og:image'));
+  $l = db_bench()->query("SELECT * FROM album_links WHERE token=" . db_bench()->quote($W))->fetch();
+  $id = substr(strtr(base64_encode(hash_hmac('sha256', $A, $l['secret'], true)), '+/', '-_'), 0, 12);
+  check('  immagini, miniature, anteprima e ZIP chiusi: 403', array_unique(array_map(fn($p) => req('GET', "$V$p")['code'], ["/i/$id", "/t/$id", '/o', '/zip'])) === [403]);
+  check('  la password è conservata solo cifrata', !str_contains(json_encode($l), 'pesce') && password_verify('pesce-lesso 7', $l['password']));
+  $r = req('POST', $V, ['post' => ['password' => 'sbagliata']]);
+  check('  sbagliata: 403, nessun cookie', $r['code'] === 403 && !isset($r['h']['set-cookie']) && str_contains($r['body'], 'sbagliata'));
+  $r = req('POST', $V, ['post' => ['password' => 'pesce-lesso 7']]); $ck = explode(';', $r['h']['set-cookie'] ?? '')[0];
+  check('  giusta: 303 e cookie limitato a questo album', $r['code'] === 303 && preg_match('~path=' . preg_quote($V, '~') . '(;|$)~i', $r['h']['set-cookie'] ?? '') && stripos($r['h']['set-cookie'], 'httponly') !== false);
+  check('  con il cookie si vede tutto', str_contains(req('GET', $V, ['headers' => ["Cookie: $ck"]])['body'], 'Tetti') && req('GET', "$V/i/$id", ['headers' => ["Cookie: $ck"]])['code'] === 200 && req('GET', "$V/zip", ['headers' => ["Cookie: $ck"]])['code'] === 200);
+  [$cn, $cv] = explode('=', $ck, 2); [$exp, $sig] = explode('.', urldecode($cv), 2);
+  check('  cookie ritoccato o scaduto: chiuso', req('GET', "$V/i/$id", ['headers' => ["Cookie: $cn=" . ($exp + 9999) . ".$sig"]])['code'] === 403 && req('GET', "$V/i/$id", ['headers' => ["Cookie: $cn=1.$sig"]])['code'] === 403
+    && req('GET', "$V/i/$id", ['headers' => ["Cookie: {$cn}[]=x"]])['code'] === 403);
+  for ($i = 0; $i < 10; $i++) $r = req('POST', $V, ['post' => ['password' => "no$i"]]);
+  $r2 = req('POST', $V, ['post' => ['password' => 'pesce-lesso 7']]);
+  check('  dopo 10 errori: 429 anche con quella giusta', $r['code'] === 403 && $r2['code'] === 429 && isset($r2['h']['retry-after']), "{$r['code']} {$r2['code']}");
+  check('  chi era già entrato continua', req('GET', "$V/i/$id", ['headers' => ["Cookie: $ck"]])['code'] === 200);
+  db_bench()->prepare("UPDATE album_links SET tries_since=? WHERE token=?")->execute([time() - 901, $W]);
+  check('  dopo un quarto d\'ora si riprova', req('POST', $V, ['post' => ['password' => 'pesce-lesso 7']])['code'] === 303);
+  check('password oltre 72 caratteri: rifiutata, non troncata', (function () use ($mk, $W) { return $mk(['password' => str_repeat('a', 73)]) === $W; })());
+  check('parametri ostili: nessun errore 500', !array_filter(["/gallery/album.php?k[]=1", "$U?p[]=1", "$U?p=-5", "$U?m=xx", "/gallery/page.php?c[]=1", "$U/i/{$ids[0]}?w[]=3"], fn($p) => req('GET', $p)['code'] >= 500) && req('POST', $V, ['post' => ['password[]' => 'x']])['code'] === 403);
+
+  // --- l'album cambia, il link segue
+  $Y = $up('ac5', ['w' => 700, 'title' => 'Arrivata dopo']);
+  check('un\'immagine aggiunta si vede subito', str_contains(req('GET', $U)['body'], 'Arrivata dopo'));
+  admin_post(['act' => 'delete', 'short' => $Y, 'in_use_ok' => '1']);
+  check('  nel cestino: sparisce', !str_contains(req('GET', $U)['body'], 'Arrivata dopo'));
+  admin_post(['act' => 'album_rename', 'from' => 'Vacanze', 'to' => 'Vacanze 2026']);
+  check('album rinominato: il link vale ancora, col nome nuovo', str_contains(req('GET', $U)['body'], 'Vacanze 2026'));
+  admin_post(['act' => 'album_rename', 'from' => 'Vacanze 2026', 'to' => 'Altro album']);
+  check('album unito a un altro: i suoi link si revocano, non mostrano l\'altro', req('GET', $U)['code'] === 404 && req('GET', "$U/i/{$ids[0]}")['code'] === 404 && req('GET', "/gallery/a/$T2")['code'] === 404);
+
+  // --- scadenza e revoca
+  admin_post(['act' => 'album_share', 'name' => 'Altro album', 'dur' => '86400', 'zip' => '1'], 'album'); $T4 = (string) q1("SELECT token FROM album_links ORDER BY rowid DESC LIMIT 1"); $U4 = "/gallery/a/$T4";
+  preg_match('~/i/([A-Za-z0-9_-]{12})~', req('GET', $U4)['body'], $m); $id4 = $m[1] ?? '';
+  db_bench()->prepare("UPDATE album_links SET expires_at=? WHERE token=?")->execute([time() + 50, $T4]);
+  check('vicino alla scadenza la memoria del browser si accorcia', preg_match('~max-age=(\d+)~', req('GET', "$U4/i/$id4")['h']['cache-control'] ?? '', $mm) && $mm[1] <= 50);
+  db_bench()->prepare("UPDATE album_links SET expires_at=? WHERE token=?")->execute([time() - 1, $T4]);
+  check('scaduto: 410 per pagina, immagini e ZIP', array_unique(array_map(fn($p) => req('GET', "$U4$p")['code'], ['', "/i/$id4", "/t/$id4", '/o', '/zip'])) === [410]);
+  check('link sconosciuto: 404', req('GET', '/gallery/a/' . str_repeat('A', 22))['code'] === 404);
+  admin_post(['act' => 'album_share', 'name' => 'Altro album', 'dur' => '0'], 'album'); $T5 = (string) q1("SELECT token FROM album_links ORDER BY rowid DESC LIMIT 1");
+  $v = browser_get('/gallery/admin/index.php?v=link')['body'];
+  check('vista Link: attivi, scaduti e revocati', str_contains($v, $T5) && str_contains($v, $T4) && str_contains($v, 'revocato') && str_contains($v, 'scaduto'));
+  admin_post(['act' => 'album_unshare', 'token' => $T5], 'link');
+  check('revocato dal pannello: 404', req('GET', "/gallery/a/$T5")['code'] === 404);
+  db_bench()->prepare("UPDATE album_links SET expires_at=? WHERE token=?")->execute([time() - 31 * 86400, $T4]); browser_get('/gallery/admin/index.php');
+  check('scaduto da oltre 30 giorni: tolto dall\'elenco; gli altri restano', !q1("SELECT 1 FROM album_links WHERE token=?", [$T4]) && q1("SELECT 1 FROM album_links WHERE token=?", [$T5]));
+
+  // --- pagina di un'immagine
+  check('pagina pubblica: spenta finché non la si accende', req('GET', "/gallery/p/$A")['code'] === 404 && req('GET', "/gallery/p/$A.jpg")['code'] === 404 && !str_contains(req('GET', "/gallery/p/$A")['body'], 'Molo'));
+  $r = browser_post_json('/gallery/admin/index.php', ['csrf' => csrf(), 'act' => 'page', 'short' => $A, 'on' => '1']);
+  check('  accesa dalla scheda, che mostra il link', ($r['json']['ok'] ?? false) && str_contains($r['json']['sheet'] ?? '', "/gallery/p/$A"), substr($r['body'], 0, 150));
+  $r = req('GET', "/gallery/p/$A"); $h = $r['body'];
+  check('  200 senza password: titolo e testo, con gli apici neutralizzati', $r['code'] === 200 && str_contains($h, 'Molo: &quot;sera&quot;') && str_contains($h, 'Il molo al tramonto') && !str_contains($h, '/admin'));
+  check('  anteprima: og:title, og:description, og:image con misure', str_contains($h, 'og:title') && str_contains($h, 'property="og:description" content="Il molo al tramonto"') && preg_match('~og:image" content="[^"]*/p/' . preg_quote($A, '~') . '\.jpg~', $h) && str_contains($h, 'og:image:width" content="900"') && str_contains($h, 'summary_large_image'));
+  check('  non dice in quale album sta', !str_contains($h, 'Altro album'));
+  $o = req('GET', "/gallery/p/$A.jpg"); check('  /p/CODICE.jpg: JPEG', $o['code'] === 200 && (@getimagesizefromstring($o['body'])['mime'] ?? '') === 'image/jpeg');
+  [, $j] = upload_json(make_img('trasp', 1600, 900, 'png'), 'image/png', ['title' => 'Trasparente']); $Q = $j['id'];
+  $png = imagecreatetruecolor(1600, 900); imagesavealpha($png, true); imagefill($png, 0, 0, imagecolorallocatealpha($png, 0, 0, 0, 127)); imagepng($png, "$WWW/uploads/" . row($Q)['filename']);
+  admin_post(['act' => 'page', 'short' => $Q, 'on' => '1']); $im = @imagecreatefromstring(req('GET', "/gallery/p/$Q.jpg")['body']);
+  check('  trasparenza su fondo bianco, 1200 px di lato', $im && imagesx($im) === 1200 && (imagecolorat($im, 600, 300) & 0xFFFFFF) === 0xFFFFFF);
+  $pv = "$WWW/thumbs/" . row($A)['filename'] . '.og.jpg'; $had = is_file($pv);
+  admin_post(['act' => 'delete', 'short' => $A, 'in_use_ok' => '1']); $c1 = req('GET', "/gallery/p/$A")['code'];
+  admin_post(['act' => 'purge', 'short' => $A, 'in_use_ok' => '1']); clearstatcache();
+  check('  nel cestino: 404; eliminata: sparisce anche l\'anteprima', $c1 === 404 && $had && !is_file($pv));
+  admin_post(['act' => 'private', 'short' => $Q, 'on' => '1', 'in_use_ok' => '1']); $c1 = req('GET', "/gallery/p/$Q")['code']; admin_post(['act' => 'page', 'short' => $Q, 'on' => '1']); $on = (int) row($Q)['public_page'];
+  admin_post(['act' => 'private', 'short' => $Q, 'on' => '0']);
+  check('  resa privata: 404, non si può accendere, non torna da sola', $c1 === 404 && $on === 0 && req('GET', "/gallery/p/$Q")['code'] === 404);
+
+  // --- statistiche
+  $own = ['esempio.test'];
+  $ln = fn($ref, $u = '-') => stats_parse_line(trim(alog(1, '10:00:00', '/gallery/i/AAAAAAA', 200, $ref, UA_FF, $u)), $own);
+  check('statistiche: vista dalla pagina pubblica = in uso; dal pannello e per te = interno', ($ln('https://esempio.test/gallery/p/AAAAAAA')[2] ?? '') === 'pagina'
+    && ($ln('https://esempio.test/gallery/')[2] ?? '') === 'interno' && ($ln('https://esempio.test/gallery/p/AAAAAAA', 'admin')[2] ?? '') === 'interno');
+});
+
 /* ======================================================================= */
 group('Log degli errori PHP', function () use (&$live_shorts, &$first, &$uploaded, &$n_img, &$copy_migrated, $C, $WWW, $TMP, $EXPECT) {
   $log = log_since(0);

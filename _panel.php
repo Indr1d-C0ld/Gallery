@@ -190,6 +190,18 @@ function panel_sheet(array $r, array $ctx): string {
     <?php endforeach; ?>
   </section>
 
+  <?php if (!$priv): $on = !empty($r['public_page']); ?>
+  <section><h3>Pagina pubblica</h3>
+    <form method="post" data-live><?= $act('page', '<input type="hidden" name="on" value="' . ($on ? '0' : '1') . '">') ?>
+      <span class="note"><?= $on ? 'Accesa: mostra titolo e testo alternativo, con l\'anteprima nelle chat e nei social.' : 'Spenta. Una pagina con l\'immagine, il titolo e il testo alternativo, che nelle chat e nei social mostra l\'anteprima.' ?></span>
+      <button type="submit" class="ghost"><?= $on ? 'Spegni' : 'Accendi' ?></button>
+    </form>
+    <?php if ($on): ?><div class="sc-link"><code class="sharelink"><?= h(page_url($s)) ?></code>
+      <button type="button" class="ghost" data-copy="<?= h(page_url($s)) ?>">copia</button>
+      <a class="btn ghost" href="<?= h(page_url($s)) ?>" target="_blank" rel="noopener">apri</a></div><?php endif; ?>
+  </section>
+  <?php endif; ?>
+
   <section class="sc-row sc-end">
     <form method="post" data-live><?= $act('retthumb') ?><button type="submit" class="ghost">Rigenera miniatura</button></form>
     <form method="post" data-live<?= $ask('Spostarla comunque nel cestino?') ?>><?= $act('delete', '<input type="hidden" name="in_use_ok" value="0">') ?><button type="submit" class="danger">Cestina</button></form>

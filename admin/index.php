@@ -9,6 +9,7 @@ require_once __DIR__ . "/../_telegram.php";
 require_once __DIR__ . "/../_ingest.php";
 require_once __DIR__ . "/../_panel.php";
 require_once __DIR__ . "/../_editor.php";
+require_once __DIR__ . "/../_public.php";
 
 require_login();
 csrf_token();
@@ -176,10 +177,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
   } elseif ($act === 'album_rename') {
     $from = post_str('from'); $to = norm_folder(post_str('to'));
+    $shared = count(album_links($from, true));
     $res = album_rename($from, $to);
-    flash($res === 'merged' ? "Album «{$from}» unito a «{$to}»"
+    $off = $shared && ($res === 'merged' || $to === '') ? ($shared === 1 ? ' · il suo link di condivisione è revocato' : " · i suoi $shared link di condivisione sono revocati") : '';
+    flash(($res === 'merged' ? "Album «{$from}» unito a «{$to}»"
         : ($res === 'renamed' ? ($to === '' ? "Le immagini di «{$from}» ora sono senza album" : "Album «{$from}» rinominato in «{$to}»")
-        : "Nessun cambiamento"));
+        : "Nessun cambiamento")) . $off);
+
+  } elseif ($act === 'album_share') {
+    $pw = post_str('password');
+    $l = strlen($pw) > 72 ? null : album_link_create(post_str('name'), (int) post_str('dur', '-1'), $pw, post_str('zip') === '1', post_str('private') === '1');
+    if ($l) $_SESSION['album_shared'] = $l['token'];
+    else flash(strlen($pw) > 72 ? "Link non creato: password troppo lunga (al massimo 72 caratteri)" : "Link non creato: album senza immagini o durata non valida", false);
+
+  } elseif ($act === 'album_unshare') {
+    $done = album_link_revoke(post_str('token'));
+    flash($done ? "Link dell'album revocato: da adesso risponde 404" : "Link non trovato o già revocato", $done);
+
+  } elseif ($act === 'page') {
+    $on = post_str('on') === '1';
+    $done = set_public_page($short, $on);
+    flash(!$done ? "Pagina non cambiata: immagine privata o non trovata"
+        : ($on ? "Pagina pubblica accesa: " . page_url($short) . (public_paths_open() ? '' : " · ATTENZIONE: Apache chiede ancora la password, manca la nuova gallery.conf")
+               : "Pagina pubblica spenta: da adesso risponde 404"), $done);
+    back($keep, '#img-' . rawurlencode($short));
 
   } elseif ($act === 'private') {
     $on = post_str('on') === '1';
@@ -241,11 +262,13 @@ if ($keep['scheda'] !== '') {
 $auto = purge_trash(time() - TRASH_DAYS * 86400, array_map('strval', array_keys($use30)));
 purge_previous(time() - TRASH_DAYS * 86400);   // versioni di prima delle immagini sostituite
 shares_purge(30);                 // link scaduti o revocati da oltre 30 giorni
+album_links_purge(30);
 $flash  = $_SESSION['flash'] ?? '';
 $hold   = $_SESSION['hold'] ?? null;
 $shared = $_SESSION['shared'] ?? null;
 $tgCode = $_SESSION['tg_code'] ?? null;
-unset($_SESSION['flash'], $_SESSION['hold'], $_SESSION['shared'], $_SESSION['tg_code']);
+$newAlbumLink = isset($_SESSION['album_shared']) ? album_link((string) $_SESSION['album_shared']) : null;
+unset($_SESSION['flash'], $_SESSION['hold'], $_SESSION['shared'], $_SESSION['tg_code'], $_SESSION['album_shared']);
 if ($auto) $flash = trim($flash . " · Eliminate definitivamente: " . imgs($auto, 'rimasta', 'rimaste') . " nel cestino oltre " . TRASH_DAYS . " giorni", ' ·');
 
 $q    = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub(get_str('q'), 'UTF-8'))), 0, 80);
@@ -272,7 +295,8 @@ if ($view === '' || $view === 'cestino') {
   $sub = 'cruscotto';
 } elseif ($view === 'link') {
   $links = shares_list();
-  $sub = count(array_filter($links, fn($l) => $l['state'] === 'attivo')) . ' link attivi';
+  $albumLinks = album_links();
+  $sub = count(array_filter(array_merge($links, $albumLinks), fn($l) => $l['state'] === 'attivo')) . ' link attivi';
 } elseif ($view === 'strumenti') {
   $sub = 'strumenti';
 } else {
@@ -291,6 +315,19 @@ function mb(int|float $bytes): string {
   if ($bytes >= 1048576 * 10) return round($bytes / 1048576) . ' MB';
   if ($bytes >= 1048576) return number_format($bytes / 1048576, 1, ',', '') . ' MB';
   return ($bytes > 0 ? max(1, round($bytes / 1024)) : 0) . ' KB';
+}
+/* "fra 6 giorni · con password · ZIP · anche le private" */
+function album_link_terms(array $l): string {
+  $t = [$l['expires_at'] === null ? 'senza scadenza' : ((int) $l['expires_at'] > time() ? 'scade ' : 'scaduto ') . time_left((int) $l['expires_at'])];
+  if ($l['password'] !== null) $t[] = 'con password';
+  $t[] = $l['zip'] ? 'ZIP' : 'senza ZIP';
+  if ($l['private']) $t[] = 'anche le private';
+  return implode(' · ', $t);
+}
+function album_revoke_form(array $l): string {
+  return '<form method="post" data-confirm="Revocare il link dell\'album «' . h($l['album']) . '»? Chi lo ha ricevuto non potrà più aprirlo.">' . csrf_field()
+       . '<input type="hidden" name="act" value="album_unshare"><input type="hidden" name="token" value="' . h($l['token']) . '">'
+       . '<button type="submit" class="danger">Revoca</button></form>';
 }
 function pct(int|float $n, int|float $max): string { return $max > 0 ? round(100 * $n / $max, 1) . '%' : '0%'; }
 
@@ -350,6 +387,19 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
   <button type="button" class="ghost" data-copy="<?= h($shared['url']) ?>">copia</button>
   <span class="note">Funziona anche se l'immagine è privata; dopo la scadenza risponde 410. Si revoca dalla vista Link.</span>
 </div>
+<?php endif; ?>
+
+<?php if ($newAlbumLink): /* link di un album appena creato */ ?>
+<div class="flash sharebox">Link dell'album <b><?= h($newAlbumLink['album']) ?></b>, <?= h(album_link_terms($newAlbumLink)) ?>:<br>
+  <code class="sharelink"><?= h(album_link_url($newAlbumLink['token'])) ?></code>
+  <button type="button" class="ghost" data-copy="<?= h(album_link_url($newAlbumLink['token'])) ?>">copia</button>
+  <?php if ($newAlbumLink['password'] !== null): ?><span class="note">La password non si può rileggere: mandala per un'altra strada, non insieme al link.</span><?php endif; ?>
+</div>
+<?php endif; ?>
+
+<?php if (($view === 'album' || $view === 'link') && !public_paths_open()): ?>
+<div class="warnbox">Apache chiede ancora la password sugli album condivisi (<code>/gallery/a/</code>) e sulle pagine delle immagini
+  (<code>/gallery/p/</code>): chi riceve il link non riesce ad aprirlo. Una volta, da root: <code>sudo bash <?= h(dirname(__DIR__)) ?>/apply_root_tasks.sh --yes</code></div>
 <?php endif; ?>
 
 <?php if ($view === '' || $view === 'cruscotto'): /* stato delle statistiche d'uso */ ?>
@@ -651,7 +701,7 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
 
 <p class="note">Un link a scadenza (<code>/i/TOKEN</code>) mostra l'immagine anche se è privata, fino alla scadenza;
   poi risponde 410. Si crea dal foglio di lavoro; revocarlo lo spegne subito. Quelli scaduti o revocati da oltre 30 giorni spariscono.</p>
-<?php if (!$links): ?><p class="note">Nessun link, per ora.</p><?php else: ?>
+<?php if (!$links): ?><p class="note">Nessun link a scadenza, per ora.</p><?php else: ?>
 <div class="tbl-scroll">
 <table class="ws">
 <tr><th>Provino</th><th>Immagine</th><th>Link</th><th>Scadenza</th><th>Azioni</th></tr>
@@ -668,6 +718,23 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
       <input type="hidden" name="act" value="share_revoke"><input type="hidden" name="token" value="<?= h($l['token']) ?>">
       <button type="submit" class="danger">Revoca</button>
     </form><?php endif; ?></td>
+</tr>
+<?php endforeach; ?>
+</table>
+</div>
+<?php endif; ?>
+
+<h2 class="sec">Album condivisi</h2>
+<?php if (!$albumLinks): ?><p class="note">Nessun album condiviso, per ora. I link si creano dalla vista <a href="<?= view_url(['v' => 'album']) ?>">Album</a>.</p><?php else: ?>
+<div class="tbl-scroll">
+<table class="ws">
+<tr><th>Album</th><th>Link</th><th>Condizioni</th><th>Azioni</th></tr>
+<?php foreach ($albumLinks as $l): $act = $l['state'] === 'attivo'; ?>
+<tr>
+  <td><b><?= h($l['album']) ?></b><br><span style="color:var(--muted)">creato il <?= h(date('d/m/Y H:i', (int) $l['created_at'])) ?></span></td>
+  <td><code class="sharelink"><?= h($l['url']) ?></code><?php if ($act): ?><br><button type="button" class="ghost" data-copy="<?= h($l['url']) ?>">copia</button><?php endif; ?></td>
+  <td><span class="use <?= $act ? 'on' : 'off' ?>"><?= h($l['state']) ?></span><br><?= h(album_link_terms($l)) ?></td>
+  <td><?php if ($act) echo album_revoke_form($l); ?></td>
 </tr>
 <?php endforeach; ?>
 </table>
@@ -783,9 +850,11 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
 
 <p class="note">Rinominare un album con il nome di uno che esiste già li unisce. Le linguette della galleria
   seguono la posizione (numeri più bassi prima); senza posizione l'ordine è alfabetico.</p>
+<p class="note">Un album condiviso si apre senza la tua password: chi ha il link vede nome e descrizione dell'album, titoli e testi
+  delle immagini, e anche quelle che vi aggiungerai. Se unisci o sciogli l'album, i suoi link si revocano.</p>
 <div class="tbl-scroll">
 <table class="ws">
-<tr><th>Copertina</th><th>Album</th><th>Descrizione · copertina · posizione</th><th>Rinomina o unisci</th></tr>
+<tr><th>Copertina</th><th>Album</th><th>Descrizione · copertina · posizione</th><th>Rinomina o unisci</th><th>Condividi</th></tr>
 <?php foreach ($albums as $a):
   if ($a['name'] === '') continue;
   $cov = album_cover($a['name'], $a['cover']);
@@ -818,6 +887,24 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
       <input type="text" name="to" value="<?= $nm ?>" list="albums" aria-label="Nuovo nome di <?= $nm ?>">
       <button type="submit" class="ghost">Rinomina / unisci</button>
     </form>
+  </td>
+  <td class="sharing">
+    <form method="post" class="mini"><?= csrf_field() ?>
+      <input type="hidden" name="act" value="album_share"><input type="hidden" name="name" value="<?= $nm ?>">
+      <select name="dur" aria-label="Durata del link di <?= $nm ?>">
+        <?php foreach (ALBUM_DURATIONS as $sec => $lbl): ?><option value="<?= $sec ?>" <?= $sec === 2592000 ? 'selected' : '' ?>><?= $lbl ?></option><?php endforeach; ?>
+      </select>
+      <input type="text" name="password" maxlength="72" placeholder="password (facoltativa)" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="Password del link di <?= $nm ?>, facoltativa">
+      <label><input type="checkbox" name="zip" value="1" checked> scaricabile in ZIP</label>
+      <label><input type="checkbox" name="private" value="1"> mostra anche le private</label>
+      <button type="submit" class="ghost">Crea il link</button>
+    </form>
+    <?php foreach (album_links($a['name'], true) as $l): ?>
+    <div class="sc-link"><code class="sharelink"><?= h($l['url']) ?></code>
+      <span class="note"><?= h(album_link_terms($l)) ?></span>
+      <button type="button" class="ghost" data-copy="<?= h($l['url']) ?>">copia</button> <?= album_revoke_form($l) ?>
+    </div>
+    <?php endforeach; ?>
   </td>
 </tr>
 <?php endforeach; ?>

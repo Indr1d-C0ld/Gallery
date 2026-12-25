@@ -1,7 +1,8 @@
 <?php
 /* Router per `php -S` sul banco di prova: riproduce le parti di Apache da cui
  * dipende l'applicazione (gallery.conf + .htaccess):
- *   - Basic Auth su tutto tranne la consegna immagini (i.php, /i/X, /t/X);
+ *   - Basic Auth su tutto tranne la consegna immagini (i.php, /i/X, /t/X),
+ *     gli album condivisi (/a/TOKEN) e le pagine delle immagini (/p/X);
  *   - riscrittura /gallery/i/X -> i.php?c=X  e  /gallery/t/X -> i.php?c=X&thumb=1;
  *   - nessun accesso a bench/, stats/, file nascosti, segreti, DB e sorgenti non-PHP.
  * NON verifica la configurazione reale di Apache: quella la controlla
@@ -23,6 +24,7 @@ function bench_route() {
   // Auth: come il RequireAny di gallery.conf (con la regola della Tranche 5:
   // gli script dell'API si aprono con il loro token, senza password)
   $public = (bool) preg_match('#^/gallery/(i\.php$|i/[A-Za-z0-9_-]+$|t/[A-Za-z0-9_-]+$)#', $path)
+         || (bool) preg_match('#^/gallery/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#', $path)
          || (bool) preg_match('#^/gallery/api/(upload|images|image|telegram)\.php$#', $path);
   $authed = ($_SERVER['PHP_AUTH_USER'] ?? null) === $cfg['user']
          && hash_equals($cfg['pass'], (string) ($_SERVER['PHP_AUTH_PW'] ?? ''));
@@ -38,7 +40,7 @@ function bench_route() {
   // File e cartelle che Apache nega
   if (preg_match('#^/gallery/(bench(/|$)|stats(/|$)|_orig_backup_|(.*/)?\.)#', $path)) return 404;
   if (preg_match('#\.(db|db-wal|db-shm|sqlite|sql|md|log|bak|sh)$#', $path)) return 403;
-  if (preg_match('#/(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|config)\.php$#', $path)) return 403;
+  if (preg_match('#/(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|_public|config)\.php$#', $path)) return 403;
   if (preg_match('#^/gallery/(uploads|thumbs)/.*\.(php|phtml|phar)$#', $path)) return 403;
 
   // Riscritture
@@ -46,6 +48,16 @@ function bench_route() {
     $_GET['c'] = $m[2];
     if ($m[1] === 't') $_GET['thumb'] = '1';
     return $root . '/gallery/i.php';
+  }
+
+  if (preg_match('#^/gallery/a/([A-Za-z0-9_-]{22})(?:/(zip|o|[it])(?:/([A-Za-z0-9_-]{12}))?)?$#', $path, $m)) {
+    $_GET = array_filter(['k' => $m[1], 'm' => $m[2] ?? '', 'f' => $m[3] ?? ''], 'strlen') + $_GET;
+    return $root . '/gallery/album.php';
+  }
+  if (preg_match('#^/gallery/p/([A-Za-z0-9_-]+)(\.jpg)?$#', $path, $m)) {
+    $_GET['c'] = $m[1];
+    if (isset($m[2])) $_GET['m'] = 'o';
+    return $root . '/gallery/page.php';
   }
 
   // Cartelle: index.php se c'e', altrimenti niente elenco (Options -Indexes)

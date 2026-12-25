@@ -224,6 +224,10 @@ function album_rename(string $from, string $to): string {
           ->execute([$src['description'], $src['cover'], $src['position'], $to]);
       $pdo->prepare("DELETE FROM albums WHERE name=?")->execute([$from]);
     }
+    // i link condivisi seguono il nuovo nome; se l'album si scioglie o si
+    // unisce a un altro si revocano: mostrerebbero immagini mai condivise
+    if ($merge || $to === '') $pdo->prepare("UPDATE album_links SET revoked_at=? WHERE album=? AND revoked_at IS NULL")->execute([time(), $from]);
+    else $pdo->prepare("UPDATE album_links SET album=? WHERE album=?")->execute([$to, $from]);
     $pdo->commit();
   } catch (Throwable $e) {
     $pdo->rollBack();
@@ -460,7 +464,7 @@ function gallery_search(array $o): array {
   $offset = page_offset($page, $total, $per);
 
   $st = db()->prepare("SELECT i.id, i.short, i.filename, i.mime, i.title, i.alt, i.width, i.height, i.size,
-      i.created_at, i.deleted_at, i.private, i.delkey, COALESCE(i.folder,'') AS folder
+      i.created_at, i.deleted_at, i.private, i.public_page, i.delkey, COALESCE(i.folder,'') AS folder
     FROM $from WHERE $w ORDER BY $order LIMIT $per OFFSET $offset");
   $st->execute($args);
   $rows = $st->fetchAll();
@@ -482,7 +486,8 @@ function gallery_search(array $o): array {
 function set_private(array $shorts, bool $on): int {
   $shorts = array_values(array_unique($shorts));
   if (!$shorts) return 0;
-  $q = db()->prepare("UPDATE images SET private=? WHERE private<>? AND short IN (" . in_list($shorts) . ")");
+  // privata: si spegne anche la pagina pubblica, che non deve tornare da sola
+  $q = db()->prepare("UPDATE images SET private=?" . ($on ? ', public_page=0' : '') . " WHERE private<>? AND short IN (" . in_list($shorts) . ")");
   $q->execute(array_merge([(int) $on, (int) $on], $shorts));
   return $q->rowCount();
 }

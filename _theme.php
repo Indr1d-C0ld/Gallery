@@ -8,7 +8,8 @@ define('GALLERY_THEME_LOADED', 1);
  * Nessuna dipendenza esterna, nessun font remoto.
  * ========================================================================= */
 
-function theme_head(string $title, string $subtitle = '', string $variant = 'public'): void {
+/* $head: HTML gia' pronto da aggiungere in <head> (og_tags() in _public.php) */
+function theme_head(string $title, string $subtitle = '', string $variant = 'public', string $head = ''): void {
   $t = htmlspecialchars($title, ENT_QUOTES);
   $s = htmlspecialchars($subtitle, ENT_QUOTES);
   ?><!doctype html>
@@ -18,6 +19,7 @@ function theme_head(string $title, string $subtitle = '', string $variant = 'pub
 <title><?= $t ?></title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<?= $head ?>
 <script>
 /* applica la scelta di tema salvata prima del primo paint (niente flash) */
 try{var _t=localStorage.getItem('gallery-theme');
@@ -402,6 +404,21 @@ ol.note{padding-left:20px;line-height:1.7}
 .ed-box i[data-corner^=n]{top:-6px}.ed-box i[data-corner^=s]{bottom:-6px}
 .ed-box i[data-corner$=w]{left:-6px;cursor:nwse-resize}.ed-box i[data-corner$=e]{right:-6px;cursor:nesw-resize}
 .ed-box i[data-corner=sw]{cursor:nesw-resize}.ed-box i[data-corner=se]{cursor:nwse-resize}
+/* ---- Pagine pubbliche: album condivisi e immagini ---- */
+.pub-text{max-width:70ch;margin:14px 0;overflow-wrap:anywhere}
+.pub-login{max-width:440px;margin:30px 0}
+.pub-login label{display:block;margin-bottom:10px}
+.pub-login input{flex:1;min-width:0;font-family:var(--mono);font-size:16px;color:var(--ink);background:var(--frame);border:1px solid var(--edge);border-radius:6px;padding:9px 10px}
+.pub-bad{color:var(--grease);font-family:var(--mono);font-size:13px}
+.frame.solo{padding-bottom:9px;width:fit-content;max-width:100%;margin:0 auto}
+.frame.solo,.frame.solo:hover{transform:none}
+.frame.solo img{display:block;max-width:100%;max-height:82vh;width:auto;height:auto;margin:0 auto;background:var(--well)}
+.frame.solo .pub-text{margin:10px 2px 0}
+.bar .btn{text-decoration:none}
+.sec{font-size:20px;margin:26px 0 6px}
+.sharing{min-width:250px}
+.sharing label{display:flex;gap:6px;align-items:center}
+.sharing .sc-link{margin-top:8px}
 .live.bad{background:var(--frame);border-color:var(--grease)}
 @media (max-width:900px){
   .ws2.open{display:block}

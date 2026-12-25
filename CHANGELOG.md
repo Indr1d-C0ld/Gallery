@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-25 (10) — Album condivisi e pagine delle immagini
+
+**Album condivisi.** Un link (`/a/TOKEN`) per far vedere un album a chi non ha
+accesso, con scadenza, password e ZIP facoltativi. Le private restano nascoste,
+salvo scelta contraria. Le immagini hanno indirizzi validi solo per quel link:
+dopo la scadenza o la revoca non si aprono più.
+
+**Pagina di un'immagine.** `/p/CODICE`, da accendere nella scheda: titolo, testo
+e anteprima nelle chat e nei social (JPEG da 1200 px).
+
+**Statistiche.** Le viste dalla pagina pubblica contano come uso.
+
+**Da fare all'aggiornamento.** Serve la nuova `gallery.conf`: `sudo bash
+apply_root_tasks.sh --yes --host DOMINIO`. **Migrazione 7:** tabella `album_links`
+e colonna `images.public_page`.
+
+**Banco.** 531 prove.
+
 ## 2026-12-25 (9) — Ritaglio e zone coperte
 
 **Editor.** Dalla scheda si ritaglia un'immagine o se ne coprono delle zone, con

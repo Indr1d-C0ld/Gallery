@@ -193,6 +193,29 @@ function gallery_migrations(): array {
       )");
     }],
 
+    /* v7 — album condivisi con un link e pagina pubblica delle immagini.
+     * secret: chiave degli indirizzi e dei cookie di quel link (_public.php).
+     * public_page parte da 0: la pagina mostra titolo e testo, si accende
+     * a mano per ogni immagine. */
+    7 => ['album condivisi e pagine pubbliche', function (PDO $pdo): void {
+      $cols = array_column($pdo->query("PRAGMA table_info(images)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+      if (!in_array('public_page', $cols, true)) $pdo->exec("ALTER TABLE images ADD COLUMN public_page INTEGER NOT NULL DEFAULT 0");
+      $pdo->exec("CREATE TABLE IF NOT EXISTS album_links (
+        token       TEXT PRIMARY KEY,
+        album       TEXT NOT NULL,
+        secret      TEXT NOT NULL,
+        password    TEXT,
+        zip         INTEGER NOT NULL DEFAULT 1,
+        private     INTEGER NOT NULL DEFAULT 0,
+        created_at  INTEGER NOT NULL,
+        expires_at  INTEGER,
+        revoked_at  INTEGER,
+        tries       INTEGER NOT NULL DEFAULT 0,
+        tries_since INTEGER NOT NULL DEFAULT 0
+      )");
+      $pdo->exec("CREATE INDEX IF NOT EXISTS idx_album_links_album ON album_links(album)");
+    }],
+
   ];
 }
 
