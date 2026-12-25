@@ -340,6 +340,7 @@ ol.note{padding-left:20px;line-height:1.7}
 .pc-sub{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pc-marks{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .pc-marks .use{margin-top:0}
+.sc-cited ul{margin:4px 0 0;padding-left:18px}.sc-cited li{overflow-wrap:anywhere}
 .noalt{font-size:10.5px;color:var(--grease)}
 .pc .snip{margin-top:auto;padding-top:4px}
 .pc .snip-copy{width:100%}

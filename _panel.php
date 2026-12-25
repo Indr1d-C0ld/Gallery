@@ -20,6 +20,7 @@ function panel_ctx(array $keep): array {
     'stats'  => $stats,
     'use30'  => $stats['ok'] ? usage_by_image(USAGE_DAYS) : [],    // in uso: pagine, app, servizi negli ultimi 30 giorni
     'useAll' => $stats['ok'] ? usage_by_image(null) : [],          // da quando ci sono le statistiche
+    'cited'  => refs_by_image(),                                   // citate nei testi del sito
     'since'  => $stats['since'] ? date('d/m/Y', strtotime($stats['since'])) : '',
     'keep'   => $keep,
   ];
@@ -66,6 +67,11 @@ function panel_reply(array $keep, bool $ok): void {
   panel_json($ok ? 200 : 422, $out);
 }
 
+function cited_badge(string $short, array $ctx): string {
+  $d = $ctx['cited'][$short] ?? null;
+  return $d ? '<span class="use on" title="' . h(refs_text($d, 6)) . '">citata' . (count($d) > 1 ? ' · ' . count($d) : '') . '</span>' : '';
+}
+
 /* Uso di un'immagine, in breve */
 function use_badge(string $short, array $ctx): string {
   if (!$ctx['stats']['ok']) return '';
@@ -100,6 +106,7 @@ function panel_card(array $r, array $ctx): string {
     <div class="pc-sub"><?= h($r['folder'] === '' ? 'senza album' : $r['folder']) ?> · <?= panel_dims($r) ?></div>
     <div class="pc-marks">
       <?php if (!empty($r['private'])): ?><span class="use priv" title="/i/ e /t/ rispondono 404: si condivide con un link a scadenza">privata</span><?php endif; ?>
+      <?= cited_badge($s, $ctx) ?>
       <?= use_badge($s, $ctx) ?>
       <?php if ($noalt): ?><span class="noalt">senza alt</span><?php endif; ?>
     </div>
@@ -137,7 +144,10 @@ function panel_sheet(array $r, array $ctx): string {
   <h2 id="sc-title" tabindex="-1"><?= h($name) ?></h2>
   <a class="sc-shot" href="<?= h($full) ?>" target="_blank" rel="noopener" title="Apri l'originale"><img src="<?= h($view) ?>" alt="<?= h((string) $r['alt']) ?>"></a>
   <p class="note"><code><?= $sh ?></code> · <?= panel_dims($r) ?> · <?= mb((int) $r['size']) ?> · <?= h(strtoupper(substr((string) $r['mime'], 6))) ?> · <?= date('d/m/Y H:i', (int) $r['created_at']) ?></p>
-  <?php if ($ctx['stats']['ok']): ?><p class="note"><?= $note ? h($note) : use_badge($s, $ctx) ?></p><?php endif; ?>
+  <?php if ($ctx['stats']['ok']): ?><p class="note"><?= !empty($ctx['use30'][$s]['n']) ? h(usage_text($ctx['use30'][$s])) : use_badge($s, $ctx) ?></p><?php endif; ?>
+  <?php if ($docs = $ctx['cited'][$s] ?? []): ?><div class="note sc-cited"><b>Citata in</b><ul>
+    <?php foreach ($docs as $d): ?><li><?= $d['url'] ? '<a href="' . h($d['url']) . '" target="_blank" rel="noopener">' . h($d['title']) . '</a>' : h($d['title']) ?> <span>· <?= h($d['source']) ?><?= $d['draft'] ? ', bozza' : '' ?></span></li><?php endforeach; ?>
+  </ul></div><?php endif; ?>
 
   <form method="post" class="sc-form" data-live data-meta><?= $act('meta') ?>
     <label>Titolo <input type="text" name="title" value="<?= h($r['title']) ?>" aria-label="Titolo di <?= $sh ?>"></label>

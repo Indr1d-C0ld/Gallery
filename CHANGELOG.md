@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-25 (13) — Dove sono citate le immagini
+
+**Ricerca nei testi.** `find_refs.php`, dal crontab, legge i testi di un sito
+(Markdown di Hugo o HTML) e segna quali pagine contengono ogni immagine, anche
+se nessuno le ha aperte di recente.
+
+**Nel pannello.** La scheda elenca le pagine, un filtro raccoglie le immagini
+citate, e l'avviso prima di cestinare, eliminare o rendere privata vale anche per
+loro. Il cestino non le elimina da solo. Il Cruscotto mostra quelle citate ma
+mancanti, nel cestino o private.
+
+**API.** `image.php` restituisce `cited_in`; il 409 «immagine in uso» vale anche
+per le citazioni.
+
+**Da fare all'aggiornamento.** Una riga nel crontab (all'inizio di
+`find_refs.php`). Nessuna migrazione, la conf di Apache non cambia.
+
+**Banco.** 602 prove.
+
 ## 2026-12-25 (12) — Integrità degli originali
 
 **Controllo.** `check_files.php`, ogni notte dal crontab, ricalcola le impronte

@@ -2124,6 +2124,69 @@ group('Integrità degli originali', function () use ($C, $WWW, $TMP) {
 });
 
 /* ======================================================================= */
+group('Citazioni nei testi (find_refs.php)', function () use ($C, $WWW, $TMP) {
+  $host = parse_url($C['base'] ?? '', PHP_URL_HOST) ? parse_url($C['base'], PHP_URL_HOST) . ':' . parse_url($C['base'], PHP_URL_PORT) : (string) ((include "$WWW/secret.php")['ALLOWED_HOSTS'][0]);
+  $up = function (string $n, int $w, array $o = []) { [, $j] = upload_json(make_img($n, $w, 300, 'png'), 'image/png', ['folder' => 'Citate', 'title' => $n] + $o); return (string) $j['id']; };
+  $run = function (string ...$a) use ($WWW): array { exec('php ' . escapeshellarg("$WWW/find_refs.php") . ' ' . implode(' ', array_map('escapeshellarg', $a)) . ' 2>&1', $o, $rc); clearstatcache(); return [$rc, implode("\n", $o)]; };
+  $js = "$WWW/stats/refs.json"; $res = fn() => json_decode((string) @file_get_contents($js), true);
+  $panel = fn(string $q = '') => browser_get('/gallery/admin/index.php' . ($q ? "?$q" : ''))['body'];
+  $live = fn(string $s) => q1("SELECT deleted_at IS NULL FROM images WHERE short=?", [$s]);
+  @unlink($js);
+  check('mai girato: il cruscotto spiega, nessun filtro «citate»', str_contains($panel('v=cruscotto'), 'find_refs.php') && !str_contains($panel(), 'uso=cit'));
+  $A = $up('cit1', 601); $B = $up('cit2', 602); $K = $up('cit3', 603); $P = $up('cit4', 604); $N = $up('cit5', 605); $X = $up('cit6', 606); $D = $up('cit7', 607);
+
+  $d = "$TMP/testi"; foreach (["$d/posts/2026", "$d/.backups", "$d/pagine"] as $x) mkdir($x, 0700, true);
+  $w = fn(string $f, string $t) => file_put_contents("$d/$f", $t);
+  $w('posts/2026/Uno due.md', "+++\ntitle = \"Titolo \\\"uno\\\" <b>\"\ndate = 2026-01-01\n+++\nTesto ![x](http://$host/gallery/i/$A?w=640) e ancora [link](http://$host/gallery/i/$A).\n");
+  $w('posts/2026/Uno due.en.md', "+++\ntitle = 'Title one'\n+++\n<img src=\"/gallery/t/$A\"> <a href=\"http://$host/gallery/p/$B\">B</a>\n");
+  $w('posts/bozza.md', "---\ntitle: Ancora da finire\ndraft: true\n---\n![](http://$host/gallery/i.php?w=640&amp;c=$D)\n");
+  $w('posts/altri.md', "# Altri siti\nhttps://esempio.it/gallery/i/$N http://$host/altro/gallery/i/$N http://$host/gallery/a/$N\n");
+  $w('.backups/vecchio.md', "http://$host/gallery/i/$N"); $w('posts/copia.md.bak', "http://$host/gallery/i/$N");
+  $w('pagine/index.html', "<title>Pagina &amp; dati</title><script>var u=\"http:\\/\\/$host\\/gallery\\/i\\/$K\";</script><img src='/gallery/i/$P'><img src=/gallery/i/NonCePiu99>");
+  $args = ['--name', 'Blog', '--url', 'https://esempio.it/blog/', $d];
+
+  [$rc, $out] = $run('--dry-run', ...$args);
+  check('--dry-run elenca e non scrive', $rc === 0 && !is_file($js) && str_contains($out, 'Ancora da finire (bozza)'), $out);
+  [$rc, $out] = $run('--quiet', ...$args); $j = $res(); $r = $j['refs'] ?? [];
+  check('citazioni trovate: Markdown, HTML, JSON, /i /t /p e i.php', $rc === 0 && count($r[$A] ?? []) === 2 && isset($r[$B], $r[$D], $r[$K], $r[$P], $r['NonCePiu99']), $out);
+  check('  altri siti, altri percorsi, copie nascoste e .bak non contano', !isset($r[$N]) && count($r) === 6 && $j['sources'][0]['files'] === 5);
+  check('  risultato leggibile dal server web, non da altri; niente percorsi del server', (fileperms($js) & 0777) === 0640 && !str_contains((string) file_get_contents($js), $d));
+  $by = array_column($j['docs'], null, 'file');
+  check('  titoli e indirizzi come li pubblica Hugo', $by['posts/2026/Uno due.md']['title'] === 'Titolo "uno" <b>' && $by['posts/2026/Uno due.md']['url'] === 'https://esempio.it/blog/posts/2026/uno-due/'
+        && $by['posts/2026/Uno due.en.md']['url'] === 'https://esempio.it/blog/en/posts/2026/uno-due/' && $by['pagine/index.html'] === ['file' => 'pagine/index.html', 'source' => 'Blog', 'title' => 'Pagina & dati', 'draft' => false, 'url' => 'https://esempio.it/blog/pagine/'], json_encode($by));
+  check('  la bozza è segnata e non ha indirizzo', $by['posts/bozza.md']['draft'] === true && $by['posts/bozza.md']['url'] === null);
+
+  // --- pannello
+  $v = $panel("scheda=$A");
+  check('scheda: le pagine che la citano, con il collegamento e senza HTML dal titolo', str_contains($v, 'Citata in') && str_contains($v, 'href="https://esempio.it/blog/en/posts/2026/uno-due/"') && str_contains($v, 'Titolo &quot;uno&quot; &lt;b&gt;') && !str_contains($v, '"uno" <b>'));
+  $v = $panel('uso=cit');
+  check('filtro «citate»: solo quelle', str_contains($v, "id=\"img-$A\"") && str_contains($v, "id=\"img-$D\"") && !str_contains($v, "id=\"img-$N\""));
+  admin_post(['act' => 'delete', 'short' => $A]);
+  $v = $panel();
+  check('cestinare un\'immagine citata, mai vista: si ferma e dice dove', (int) $live($A) === 1 && str_contains($v, 'ancora in uso') && str_contains($v, 'citata in 2 pagine'));
+  admin_post(['act' => 'delete', 'short' => $N]); check('  una non citata va nel cestino senza domande', (int) $live($N) === 0);
+  admin_post(['act' => 'delete', 'short' => $A, 'in_use_ok' => '1']); check('  con la conferma si può', (int) $live($A) === 0);
+  db_bench()->prepare("UPDATE images SET deleted_at=? WHERE short IN (?,?)")->execute([time() - 60 * 86400, $A, $N]); $panel();
+  check('cestino oltre 30 giorni: la citata non si elimina da sola, l\'altra sì', row($A) && !row($N));
+  admin_post(['act' => 'private', 'short' => $P, 'on' => '1', 'in_use_ok' => '1']);
+  $v = $panel('v=cruscotto');
+  check('cruscotto: citate ma mancanti, nel cestino o private', preg_match('~id="citate".*?</section>~s', $v, $m) && str_contains($m[0], 'NonCePiu99') && str_contains($m[0], 'mancante') && str_contains($m[0], 'nel cestino') && str_contains($m[0], 'privata') && !str_contains($m[0], "<code>$B</code>"));
+  $g = req('GET', "/gallery/api/image.php?c=$B", ['headers' => ['X-Api-Token: ' . $C['token']]]);
+  check('API: cited_in con titolo e indirizzo', (json_decode($g['body'], true)['image']['cited_in'][0]['title'] ?? '') === 'Title one', substr($g['body'], 0, 300));
+  $g = req('DELETE', "/gallery/api/image.php?c=$B", ['headers' => ['X-Api-Token: ' . $C['token']]]);
+  check('  DELETE di una citata: 409 senza force=1', $g['code'] === 409 && (int) $live($B) === 1, "{$g['code']}");
+  check('chi non ha la password non ne sa nulla', req('GET', '/gallery/find_refs.php')['code'] !== 200 && req('GET', '/gallery/stats/refs.json')['code'] !== 200);
+
+  // --- guasti: il risultato buono resta
+  $h = sha1_file($js); mkdir("$d-vuota");
+  check('cartella assente, vuota, nessuna: esito 1 e il risultato resta', $run("$d-non-c-e")[0] === 1 && $run("$d-vuota")[0] === 1 && $run()[0] === 1 && $run($d, "$d-vuota")[0] === 1 && sha1_file($js) === $h);
+  $j['checked_at'] = time() - 40 * 3600; file_put_contents($js, json_encode($j));
+  check('ricerca ferma da 40 ore: il cruscotto avvisa', str_contains($panel('v=cruscotto'), 'è ferma da 40 ore'));
+  file_put_contents($js, '{rotto'); check('risultato illeggibile: il pannello funziona', browser_get('/gallery/admin/index.php?v=cruscotto')['code'] === 200 && str_contains($panel(), 'id="img-'));
+  @unlink($js);
+});
+
+/* ======================================================================= */
 group('Log degli errori PHP', function () use (&$live_shorts, &$first, &$uploaded, &$n_img, &$copy_migrated, $C, $WWW, $TMP, $EXPECT) {
   $log = log_since(0);
   // il file oltre post_max_size lo mandano apposta le prove del pannello

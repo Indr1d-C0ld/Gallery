@@ -195,6 +195,7 @@ function api_image(array $r, bool $detail = false): array {
   if ($detail) {
     $u = usage_by_image(USAGE_DAYS)[$r['short']] ?? null;
     $out['usage'] = ['stats' => stats_state()['ok'], 'days' => USAGE_DAYS, 'views' => $u['n'] ?? 0, 'sources' => (object) ($u['by'] ?? [])];
+    $out['cited_in'] = array_map(fn($d) => ['title' => $d['title'], 'url' => $d['url'], 'source' => $d['source'], 'draft' => $d['draft']], refs_by_image()[$r['short']] ?? []);
     // l'indirizzo di un link apre l'immagine anche se e' privata
     if (api_can('share')) $out['shares'] = array_map(fn($s) => [
       'token' => $s['token'], 'url' => $s['url'], 'state' => $s['state'],

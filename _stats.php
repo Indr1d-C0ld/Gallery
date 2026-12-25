@@ -289,13 +289,104 @@ function usage_text(array $u, ?int $days = USAGE_DAYS, array $word = ['vista', '
   return $u['n'] . ' ' . ($u['n'] === 1 ? $word[0] : $word[1]) . $win . ': ' . implode(', ', $parts);
 }
 
-/* Fra le immagini indicate, quelle in uso: [codice => testo per l'avviso].
- * Vuoto anche quando le statistiche non ci sono: senza dati non si blocca nulla. */
+/* ---------------------------------------------------------------------------
+ * Citazioni nei testi (find_refs.php): quali pagine mostrano un'immagine,
+ * anche se nessuno le ha aperte di recente
+ * ------------------------------------------------------------------------- */
+function refs_path(): string { return dirname(stats_path()) . '/refs.json'; }
+
+/* Codici citati in un testo: /gallery/i|t|p/CODICE e i.php?c=CODICE, con uno
+ * degli host della galleria oppure senza host. */
+function refs_in_text(string $text, array $hosts): array {
+  $text = str_replace(['\\/', '&amp;', '&#38;'], ['/', '&', '&'], $text);
+  preg_match_all('~([A-Za-z0-9.:-]*)(/gallery/(?:[itp]/[A-Za-z0-9_-]{1,64}(?![A-Za-z0-9_-])|i\.php\?[^\s"\'<>)\]]+))~', $text, $m, PREG_SET_ORDER);
+  $out = [];
+  foreach ($m as [, $host, $path]) {
+    if (trim($host, '.:') !== '' && !in_array(strtolower($host), $hosts, true)) continue;
+    $c = stats_request_short(preg_replace('~^/gallery/p/~', '/gallery/i/', $path));
+    if ($c !== null) $out[$c] = true;
+  }
+  return array_map('strval', array_keys($out));
+}
+
+/* Titolo, bozza e indirizzo di una pagina, dal suo file. $rel: percorso nella
+ * cartella dei testi; $base: indirizzo del sito ('' = sconosciuto). Per i
+ * Markdown valgono le regole di Hugo: nome.md -> nome/, nome.en.md -> en/nome/. */
+function refs_page(string $rel, string $text, string $base): array {
+  $md = (bool) preg_match('~\.(md|markdown)$~i', $rel);
+  $meta = []; $body = $text;
+  if ($md && preg_match('~^\x{FEFF}?(\+\+\+|---)\R(.*?)\R\1\s*(?:\R|$)~su', $text, $m)) {
+    $body = substr($text, strlen($m[0]));
+    preg_match_all('~^(title|draft|slug|url)[ \t]*[=:][ \t]*(?:"((?:[^"\\\\]|\\\\.)*)"|\'([^\']*)\'|([^\r\n]*))~mi', $m[2], $mm, PREG_SET_ORDER);
+    foreach ($mm as $x) $meta[strtolower($x[1])] ??= trim(($x[2] ?? '') !== '' ? stripslashes($x[2]) : (($x[3] ?? '') !== '' ? $x[3] : ($x[4] ?? '')));
+  }
+  $title = $meta['title'] ?? '';
+  if ($title === '' && preg_match($md ? '~^#[ \t]+(.+)$~m' : '~<title[^>]*>(.*?)</title>~is', $body, $m)) $title = html_entity_decode(trim($m[1]), ENT_QUOTES | ENT_HTML5);
+  $title = mb_substr(trim(preg_replace('~\s+~', ' ', mb_scrub($title, 'UTF-8'))), 0, 200);
+  $draft = strtolower($meta['draft'] ?? '') === 'true';
+
+  $url = null;
+  if ($base !== '' && !$draft) {
+    $p = $rel; $lang = '';
+    if ($md) {
+      $p = preg_replace('~\.(md|markdown)$~i', '', $p);
+      if (preg_match('~^(.+)\.([a-z]{2}(?:-[a-z]{2})?)$~i', $p, $m)) { $p = $m[1]; $lang = strtolower($m[2]) . '/'; }
+      $p = preg_replace('~(^|/)_?index$~', '', $p);
+      if (($meta['slug'] ?? '') !== '') $p = ltrim((str_contains($p, '/') ? dirname($p) : '') . '/' . $meta['slug'], '/');
+      if (($meta['url'] ?? '') !== '') $p = trim($meta['url'], '/');
+      $p = strtolower(str_replace(' ', '-', $p)); $p .= $p === '' ? '' : '/';
+    } else $p = preg_replace('~(^|/)index\.html?$~i', '$1', $p);
+    $url = rtrim($base, '/') . '/' . $lang . implode('/', array_map('rawurlencode', explode('/', $p)));
+  }
+  return ['title' => $title !== '' ? $title : $rel, 'draft' => $draft, 'url' => $url];
+}
+
+/* Il risultato dell'ultima ricerca, null se non c'e' o non si legge. */
+function refs_data(): ?array {
+  static $d = false;
+  if ($d === false) {
+    $d = json_decode((string) @file_get_contents(refs_path()), true);
+    if (!is_array($d) || !isset($d['checked_at'], $d['docs'], $d['refs']) || !is_array($d['docs']) || !is_array($d['refs'])) $d = null;
+  }
+  return $d;
+}
+
+/* [codice => [pagina, ...]]: alias e link a scadenza contano per l'immagine a
+ * cui portano; restano anche i codici che non esistono piu'. */
+function refs_by_image(): array {
+  static $out = null;
+  if ($out !== null) return $out;
+  $out = [];
+  if (!$d = refs_data()) return $out;
+  $alias = stats_aliases();
+  foreach ($d['refs'] as $c => $ids) {
+    $s = $alias[$c] ?? $c;
+    foreach ((array) $ids as $i) if (isset($d['docs'][$i])) $out[$s][$i] = $d['docs'][$i];
+  }
+  return $out = array_map('array_values', $out);
+}
+
+/* "citata in 2 pagine: «Titolo» (Blog), «Altro» (Blog, bozza)" */
+function refs_text(array $docs, int $max = 3): string {
+  $p = array_map(fn($d) => '«' . (mb_strlen($d['title']) > 60 ? mb_substr($d['title'], 0, 59) . '…' : $d['title']) . "» ({$d['source']}" . ($d['draft'] ? ', bozza' : '') . ')', array_slice($docs, 0, $max));
+  if (count($docs) > $max) $p[] = '…';
+  return 'citata in ' . count($docs) . (count($docs) === 1 ? ' pagina: ' : ' pagine: ') . implode(', ', $p);
+}
+
+/* Codici da non eliminare da soli: richiesti di recente, o citati. */
+function in_use_codes(): array {
+  return array_values(array_unique(array_map('strval', array_merge(array_keys(usage_by_image(USAGE_DAYS)), array_keys(refs_by_image())))));
+}
+
+/* Fra le immagini indicate, quelle in uso, cioe' viste di recente o citate in
+ * un testo: [codice => testo per l'avviso]. Vuoto anche quando mancano sia le
+ * statistiche sia le citazioni: senza dati non si blocca nulla. */
 function in_use_notes(array $shorts, array $word = ['vista', 'viste']): array {
-  $u = usage_by_image(USAGE_DAYS);
+  $u = usage_by_image(USAGE_DAYS); $c = refs_by_image();
   $out = [];
   foreach (array_unique($shorts) as $s) {
-    if (!empty($u[$s]['n'])) $out[$s] = usage_text($u[$s], USAGE_DAYS, $word);
+    $t = array_filter([!empty($c[$s]) ? refs_text($c[$s]) : '', !empty($u[$s]['n']) ? usage_text($u[$s], USAGE_DAYS, $word) : '']);
+    if ($t) $out[$s] = implode(' — ', $t);
   }
   return $out;
 }

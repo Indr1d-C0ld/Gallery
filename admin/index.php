@@ -35,7 +35,7 @@ function h(?string $s): string { return htmlspecialchars((string) $s, ENT_QUOTES
 
 /* Avviso prima di eliminare (Tranche 4): un'azione su immagini ancora in uso
  * (viste da pagine, app o servizi negli ultimi USAGE_DAYS giorni, secondo i
- * log) parte solo con in_use_ok=1, che il pannello mette dopo la conferma.
+ * log, oppure citate in un testo, vedi find_refs.php) parte solo con in_use_ok=1, che il pannello mette dopo la conferma.
  * Senza, non cambia nulla e il pannello mostra l'elenco con un pulsante per
  * confermare: vale anche senza JavaScript. Senza statistiche non blocca nulla. */
 function hold_if_in_use(array $shorts, array $fields, string $button, array $word = ['vista', 'viste']): bool {
@@ -252,7 +252,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 /* =====================  GET  ===================== */
 $ctx = panel_ctx($keep);
-['stats' => $stats, 'use30' => $use30, 'useAll' => $useAll, 'since' => $since] = $ctx;
+['stats' => $stats, 'use30' => $use30, 'useAll' => $useAll, 'since' => $since, 'cited' => $cited] = $ctx;
 
 /* La scheda aperta: da sola (la chiede il JavaScript) o dentro la pagina */
 $sheet = null;
@@ -266,9 +266,9 @@ if ($keep['scheda'] !== '') {
 }
 
 // cestino: oltre TRASH_DAYS giorni l'eliminazione diventa definitiva, tranne
-// per le immagini ancora richieste (un post che le mostra rotte): restano
+// per le immagini ancora richieste o citate (un post che le mostra rotte): restano
 // finche' non le elimini tu, segnalate nel cestino
-$auto = purge_trash(time() - TRASH_DAYS * 86400, array_map('strval', array_keys($use30)));
+$auto = purge_trash(time() - TRASH_DAYS * 86400, in_use_codes());
 purge_previous(time() - TRASH_DAYS * 86400);   // versioni di prima delle immagini sostituite
 shares_purge(30);                 // link scaduti o revocati da oltre 30 giorni
 album_links_purge(30);
@@ -284,7 +284,7 @@ if ($auto) $flash = trim($flash . " · Eliminate definitivamente: " . imgs($auto
 
 $q    = mb_substr(preg_replace('~\s+~', ' ', trim(mb_scrub(get_str('q'), 'UTF-8'))), 0, 80);
 $tag  = norm_tag(get_str('tag'));
-$uso  = get_str('uso') === 'alt' || ($stats['ok'] && in_array(get_str('uso'), ['in', 'mai'], true)) ? get_str('uso') : '';
+$uso  = get_str('uso') === 'alt' || ($stats['ok'] && in_array(get_str('uso'), ['in', 'mai'], true)) || (get_str('uso') === 'cit' && refs_data()) ? get_str('uso') : '';
 $page = get_int('p', 1, 1, 100000);
 $B    = $BASE_URL;
 $ntrash = trash_count();
@@ -295,6 +295,7 @@ if ($view === '' || $view === 'cestino') {
   $opt = ['q' => $q, 'tag' => $tag, 'page' => $page, 'per' => 40, 'trash' => $view === 'cestino'];
   if ($view === '' && $uso === 'in')  $opt['only']   = array_map('strval', array_keys($use30));
   if ($view === '' && $uso === 'mai') $opt['except'] = array_map('strval', array_keys($useAll));
+  if ($view === '' && $uso === 'cit') $opt['only']   = array_map('strval', array_keys($cited));
   if ($view === '' && $uso === 'alt') $opt['noalt']  = true;
   $res = gallery_search($opt);
   $rows = $res['rows']; $total = $res['total']; $page = $res['page']; $pages = $res['pages'];
@@ -450,6 +451,10 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
   <a class="chip <?= $uso === '' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag]) ?>">tutte</a>
   <a class="chip <?= $uso === 'alt' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag, 'uso' => 'alt']) ?>"
      title="Senza testo alternativo: chi usa uno screen reader non sa che cosa mostrano">senza alt<span class="n" data-count="noalt"><?= panel_counts()['noalt'] ?></span></a>
+  <?php if (refs_data()): $nCit = count(array_intersect(db()->query("SELECT short FROM images WHERE deleted_at IS NULL")->fetchAll(PDO::FETCH_COLUMN), array_map('strval', array_keys($cited)))); ?>
+  <a class="chip <?= $uso === 'cit' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag, 'uso' => 'cit']) ?>"
+     title="Compaiono nei testi di: <?= h(implode(', ', array_column(refs_data()['sources'] ?? [], 'name'))) ?>">citate<span class="n"><?= $nCit ?></span></a>
+  <?php endif; ?>
   <?php if ($stats['ok']): ?>
   <a class="chip <?= $uso === 'in' ? 'on' : '' ?>" href="<?= view_url(['q' => $q, 'tag' => $tag, 'uso' => 'in']) ?>"
      title="Viste da pagine web, app o servizi negli ultimi <?= USAGE_DAYS ?> giorni">in uso<span class="n"><?= $nIn ?></span></a>
@@ -529,7 +534,7 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
         <button type="submit">Ripristina</button>
       </form>
       <form method="post" data-confirm="<?= h("Eliminare definitivamente {$r['short']}? Non si torna indietro."
-          . ($note ? "\n\nAttenzione: è ancora richiesta — $note. Chi la cerca troverà un'immagine mancante." : '')) ?>"><?= csrf_field() ?>
+          . ($note ? "\n\nAttenzione: è ancora in uso — $note. Chi la cerca troverà un'immagine mancante." : '')) ?>"><?= csrf_field() ?>
         <input type="hidden" name="act" value="purge"><input type="hidden" name="short" value="<?= $sh ?>">
         <input type="hidden" name="in_use_ok" value="0">
         <button type="submit" class="danger">Elimina per sempre</button>
@@ -678,6 +683,33 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
   </section>
   <?php endif; ?>
   <?php endif; /* stats ok */ ?>
+
+  <section class="card wide" id="citate">
+    <h2>Immagini citate nei testi</h2>
+    <?php if (!$rd = refs_data()): ?>
+    <p class="note">Nessuna ricerca, per ora: la fa <code>find_refs.php</code>, che legge i testi di un sito (per esempio il blog) e segna quali immagini contengono. La riga per il crontab è all'inizio del file.</p>
+    <?php else:
+      if (time() - (int) $rd['checked_at'] > STATS_STALE_HOURS * 3600): ?>
+    <div class="warnbox">La ricerca è ferma da <?= h(preg_replace('~^da ~', '', time_left((int) $rd['checked_at']))) ?>: guarda il crontab e <code>stats/refs.log</code>.</div>
+    <?php endif;
+      $state = [];
+      foreach (db()->query("SELECT short, deleted_at, private FROM images") as $r) $state[$r['short']] = $r['deleted_at'] !== null ? 'nel cestino' : ($r['private'] ? 'privata' : '');
+      $broken = array_filter($cited, fn($s) => ($state[$s] ?? 'mancante') !== '', ARRAY_FILTER_USE_KEY); ?>
+    <p class="note"><a href="<?= view_url(['uso' => 'cit']) ?>"><?= n_images(count($cited) - count($broken)) ?></a> in <?= count($rd['docs']) ?> pagine di <?= h(implode(', ', array_map(fn($s) => $s['name'] . ' (' . (int) $s['files'] . ' testi)', $rd['sources'] ?? []))) ?>,
+      ultima ricerca il <?= h(date('d/m/Y H:i', (int) $rd['checked_at'])) ?>. Contano anche se nessuno le ha viste di recente.</p>
+    <?php if ($broken): ?>
+    <p><b>Citate, ma chi legge non le vede:</b></p>
+    <div class="tbl-scroll"><table class="dt">
+      <tr><th>Codice</th><th>Stato</th><th>Pagine</th></tr>
+      <?php foreach ($broken as $s => $docs): $s = (string) $s; $st = $state[$s] ?? 'mancante'; ?>
+      <tr><td><code><?= h($s) ?></code></td>
+        <td><?= $st === 'mancante' ? '<b>mancante</b>' : '<a href="' . view_url(['v' => $st === 'privata' ? '' : 'cestino', 'q' => "id:$s"]) . '">' . $st . '</a>' ?></td>
+        <td><?= implode('<br>', array_map(fn($d) => ($d['url'] ? '<a href="' . h($d['url']) . '" target="_blank" rel="noopener">' . h($d['title']) . '</a>' : h($d['title'])) . ($d['draft'] ? ' (bozza)' : ''), $docs)) ?></td></tr>
+      <?php endforeach; ?>
+    </table></div>
+    <?php endif; ?>
+    <?php endif; ?>
+  </section>
 
   <section class="card wide" id="file">
     <h2>Integrità dei file</h2>

@@ -34,6 +34,7 @@ un album si condivide con un link e un'immagine può avere una sua pagina.
 | `_api.php` / `_telegram.php` | token con permessi e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `check_files.php` | controllo notturno (cron): gli originali sono ancora quelli caricati? Recupera quelli rovinati da una copia di sicurezza |
+| `find_refs.php` | ricerca oraria (cron): in quali testi di un sito (per esempio un blog Hugo) sono citate le immagini |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
 | `_migrations.php` | migrazioni dello schema, applicate dall'app alla prima richiesta |
 | `_theme.php` | tema condiviso: CSS a token (chiaro/scuro), lightbox, formati degli snippet |
@@ -164,6 +165,21 @@ si perde si revoca quello, e gli altri continuano a funzionare.
 - `API_TOKEN` in `secret.php` continua a valere, con tutti i permessi. Il
   pannello ne mostra l'ultimo uso: quando nessuno lo usa più, si può svuotare.
 
+**Dove sono citate.** Le statistiche sanno solo chi ha guardato un'immagine di
+recente. `find_refs.php` legge invece i testi di un sito, sorgenti Markdown o
+pagine HTML, e segna quali pagine la contengono, bozze comprese. La scheda le
+elenca, il filtro «citate» le raccoglie, e prima di cestinare un'immagine citata,
+eliminarla o renderla privata il pannello avvisa (l'API risponde 409). Il cestino
+non la elimina da solo. Il Cruscotto elenca le immagini citate che chi legge non
+vede: mancanti, nel cestino o private. Con l'API, `cited_in` in `image.php`.
+
+```bash
+php find_refs.php --dry-run --name Blog --url https://esempio.it/blog/ /percorso/blog/content
+```
+
+Gli indirizzi delle pagine seguono le regole predefinite di Hugo. Un'immagine
+incollata in un forum o in un sito altrui resta fuori: lì valgono le statistiche.
+
 **Integrità degli originali.** Di ogni file caricato il database conserva
 l'impronta SHA-256. Ogni notte `check_files.php` la ricalcola, anche per il
 cestino e le versioni precedenti, e controlla il database. Se un originale manca
@@ -238,6 +254,9 @@ crontab -e    # utente del gruppo adm, che legge i log di Apache:
 
 # 6. Integrità degli originali (facoltativa, consigliata): stesso crontab
 # 55 1 * * * umask 027; /usr/bin/php /percorso/gallery/check_files.php --quiet >> /percorso/gallery/stats/files.log 2>&1
+
+# 7. Immagini citate nei testi di un sito (facoltativa): crontab di chi può leggerli
+# 10 * * * * umask 027; /usr/bin/php /percorso/gallery/find_refs.php --quiet --name Blog --url https://esempio.it/blog/ /percorso/blog/content >> /percorso/gallery/stats/refs.log 2>&1
 ```
 
 `apply_root_tasks.sh` installa la conf Apache (con backup + `configtest` +
