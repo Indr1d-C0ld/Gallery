@@ -28,7 +28,7 @@
 
 /* Versione di Gallery, la stessa della prima voce di CHANGELOG.md (lo controlla
  * il banco) e del tag su GitHub. La vede solo chi entra nel pannello. */
-const GALLERY_VERSION = '1.0.0';
+const GALLERY_VERSION = '1.1.0';
 
 function gallery_migrations(): array {
   return [
@@ -235,6 +235,43 @@ function gallery_migrations(): array {
         expires_at   INTEGER,
         last_used_at INTEGER,
         revoked_at   INTEGER
+      )");
+    }],
+
+    /* v9 — accesso con passkey (_access.php). Delle sessioni si conserva solo
+     * l'impronta del cookie; con la passkey se ne vanno le sue sessioni. */
+    9 => ['passkey, sessioni, registro degli accessi', function (PDO $pdo): void {
+      $pdo->exec("CREATE TABLE IF NOT EXISTS passkeys (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        user          TEXT NOT NULL,
+        credential_id TEXT NOT NULL UNIQUE,
+        public_key    TEXT NOT NULL,
+        sign_count    INTEGER NOT NULL DEFAULT 0,
+        rp_id         TEXT NOT NULL,
+        synced        INTEGER NOT NULL DEFAULT 0,
+        name          TEXT NOT NULL,
+        created_at    INTEGER NOT NULL,
+        last_used_at  INTEGER
+      )");
+      $pdo->exec("CREATE TABLE IF NOT EXISTS access_sessions (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        hash         TEXT NOT NULL UNIQUE,
+        passkey_id   INTEGER NOT NULL REFERENCES passkeys(id) ON DELETE CASCADE,
+        device       TEXT NOT NULL,
+        ip           TEXT NOT NULL,
+        created_at   INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL,
+        expires_at   INTEGER NOT NULL
+      )");
+      $pdo->exec("CREATE INDEX IF NOT EXISTS idx_access_sessions_passkey ON access_sessions(passkey_id)");
+      $pdo->exec("CREATE TABLE IF NOT EXISTS access_log (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        at     INTEGER NOT NULL,
+        event  TEXT NOT NULL,
+        ok     INTEGER NOT NULL,
+        ip     TEXT NOT NULL,
+        device TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT ''
       )");
     }],
 

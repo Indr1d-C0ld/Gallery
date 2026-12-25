@@ -81,6 +81,9 @@ BASE="${BASE:-/gallery}"
 [[ "$BASE" =~ ^(/[A-Za-z0-9_-]+)*$ ]] || { echo "percorso non valido: $BASE (solo lettere, cifre, _ e -)" >&2; exit 2; }
 [[ "$GALLERY_DIR" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "la cartella $GALLERY_DIR contiene caratteri che Apache leggerebbe male" >&2; exit 2; }
 
+SESS="$(dirname "$DB_PATH")/.sessions"      # come sessions_dir() in _access.php
+[[ "$SESS" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "la cartella del database ($SESS) deve essere un percorso assoluto, senza spazi ne' caratteri speciali" >&2; exit 2; }
+
 c_ok(){   printf '  \033[32m✓\033[0m %s\n' "$*"; }
 c_info(){ printf '  \033[36m·\033[0m %s\n' "$*"; }
 c_warn(){ printf '  \033[33m!\033[0m %s\n' "$*"; }
@@ -102,6 +105,9 @@ read -r -d '' NEW_CONF <<'EOF' || true
 # X-Telegram-Bot-Api-Secret-Token). Solo questi quattro file, per nome.
 # 2026-12: pubblici anche gli album condivisi (/a/TOKEN) e le pagine delle
 # immagini (/p/CODICE), che si accendono una per una dal pannello.
+# 1.1.0: si entra con la password OPPURE con una sessione aperta da una passkey.
+# Apache controlla che esista il file della sessione; scadenza e revoca le
+# ricontrolla l'app (_access.php).
 
 <Directory @DIR@>
     Options -Indexes -MultiViews
@@ -129,9 +135,23 @@ read -r -d '' NEW_CONF <<'EOF' || true
         Require expr %{REQUEST_URI} =~ m#^@BASE@/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#
         # API: niente password, ogni script chiede il suo token in intestazione
         Require expr %{REQUEST_URI} =~ m#^@BASE@/api/(upload|images|image|telegram)\.php$#
-        # tutto il resto: credenziali
+        # pagina d'ingresso, con l'accesso con passkey
+        Require expr %{REQUEST_URI} =~ m#^@BASE@/entra\.php$#
+        # tutto il resto: una sessione aperta con una passkey, o la password
+        Require expr "%{HTTP_COOKIE} =~ m#(?:^|; )gallery_s=([a-f0-9]{64})(?:;|$)# && -f '@SESS@/' . sha1($1)"
         Require valid-user
     </RequireAny>
+
+    # Qui solo la password: serve per aggiungere una passkey, una sessione non basta
+    <Files "password.php">
+        Require valid-user
+    </Files>
+
+    # Se c'e' almeno una passkey, al posto della finestra della password compare
+    # la pagina d'ingresso; la finestra resta su password.php. (THE_REQUEST:
+    # con ErrorDocument REQUEST_URI e' gia' quello di entra.php)
+    ErrorDocument 401 @BASE@/entra.php
+    Header always unset WWW-Authenticate "expr=-f '@SESS@/attive' && %{THE_REQUEST} !~ m#^[A-Z]+ @BASE@/password\.php[ ?]#"
 </Directory>
 
 # Doppio lucchetto: file che non devono mai uscire, anche se raggiunti direttamente
@@ -145,6 +165,7 @@ EOF
 
 NEW_CONF="${NEW_CONF//@DIR@/"$GALLERY_DIR"}"
 NEW_CONF="${NEW_CONF//@BASE@/"$BASE"}"
+NEW_CONF="${NEW_CONF//@SESS@/"$SESS"}"
 # Cartella che non corrisponde all'indirizzo sotto /var/www/html: serve un Alias.
 # Con un dominio tutto suo no: li' la cartella e' il DocumentRoot del sito.
 if [ -n "$BASE" ] && [ "$GALLERY_DIR" != "/var/www/html$BASE" ]; then
@@ -306,6 +327,12 @@ else
 
   code="$("${CURL[@]}" "https://$HOST$BASE/view.php" || true)"
   [ "$code" = "401" ] && c_ok "view.php protetto (HTTP $code)" || { c_err "view.php: atteso 401, ricevuto $code"; fail=1; }
+
+  code="$("${CURL[@]}" "https://$HOST$BASE/entra.php" || true)"
+  [ "$code" = "200" ] && c_ok "pagina d'ingresso (HTTP $code)" || { c_err "entra.php: atteso 200, ricevuto $code"; fail=1; }
+
+  code="$("${CURL[@]}" -b "gallery_s=$(printf '0%.0s' {1..64})" "https://$HOST$BASE/admin/" || true)"
+  [ "$code" = "401" ] && c_ok "sessione inventata rifiutata (HTTP $code)" || { c_err "sessione inventata: atteso 401, ricevuto $code"; fail=1; }
 
   echo
   if [ "$fail" -eq 0 ]; then c_ok "TUTTO OK"; else

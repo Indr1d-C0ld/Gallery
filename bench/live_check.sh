@@ -223,14 +223,14 @@ code() { "${CURL[@]}" -o /dev/null -w '%{http_code}' "https://$HOST$1" 2>/dev/nu
 
 for p in $BASE/ $BASE/admin/ $BASE/upload.php $BASE/api/upload.php $BASE/delete.php \
          $BASE/regen_thumbs.php $BASE/_fpm_check.php $BASE/stats_update.php $BASE/check_files.php $BASE/find_refs.php $BASE/view.php \
-         $BASE/admin/tools.php; do
+         $BASE/admin/tools.php $BASE/admin/passkey.php $BASE/password.php; do
   c="$(code "$p")"; [ "$c" = 401 ] && ok "$p -> 401" || err "$p -> $c (atteso 401)"
 done
 for p in $BASE/secret.php $BASE/config.php $BASE/_migrations.php $BASE/_images.php $BASE/_archive.php \
          $BASE/schema.sql $BASE/CHANGES.md $BASE/.htaccess $BASE/apply_root_tasks.sh \
          $BASE/bench/run.sh $BASE/bench/tests.php $BASE/uploads/ $BASE/thumbs/ \
          $BASE/_stats.php $BASE/stats/ $BASE/stats/stats.db $BASE/stats/update.log $BASE/stats/files.json $BASE/stats/refs.json \
-         $BASE/_api.php $BASE/_ingest.php $BASE/_telegram.php $BASE/_panel.php $BASE/_editor.php $BASE/_public.php; do
+         $BASE/_api.php $BASE/_ingest.php $BASE/_telegram.php $BASE/_panel.php $BASE/_editor.php $BASE/_public.php $BASE/_access.php; do
   body="$("${CURL[@]}" -w '\n%{http_code}' "https://$HOST$p" 2>/dev/null)"; c="${body##*$'\n'}"
   if [[ "$c" =~ ^(401|403|404)$ ]] && ! grep -qE '<\?php|API_TOKEN|DB_PATH' <<< "$body"; then ok "$p -> $c"
   else err "$p -> $c (atteso 401/403/404 senza contenuto)"; fi
@@ -251,6 +251,20 @@ if [ -f "$APP/_api.php" ]; then
   else err "$BASE/api/images.php senza token -> $c (atteso 401)"; fi
   c="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -X POST -d '{}' "https://$HOST$BASE/api/telegram.php" 2>/dev/null || echo 000)"
   [[ "$c" =~ ^(401|403|503)$ ]] && ok "$BASE/api/telegram.php senza segreto -> $c" || err "$BASE/api/telegram.php senza segreto -> $c (atteso 401/403/503)"
+fi
+# accesso con passkey (facoltativo): pagina d'ingresso aperta, sessioni inventate rifiutate
+if [ -f "$APP/_access.php" ]; then
+  c="$(code $BASE/entra.php)"
+  case "$c" in
+    200) ok "$BASE/entra.php -> 200: Apache accetta anche le passkey" ;;
+    401) warn "Apache accetta solo la password. Per usare anche le passkey, una volta: sudo bash $APP/apply_root_tasks.sh --yes --host $HOST" ;;
+    *)   err "$BASE/entra.php -> $c (atteso 200)" ;;
+  esac
+  grep -q access_session "$APP/config.php" && ok "config.php conosce le passkey" || warn "config.php precede la 1.1.0: per usare le passkey va rifatto da config.sample.php"
+  for v in "$(printf '0%.0s' {1..64})" attive ../gallery.db ""; do
+    c="$("${CURL[@]}" -o /dev/null -w '%{http_code}' -b "gallery_s=$v" "https://$HOST$BASE/admin/" 2>/dev/null || echo 000)"
+    [ "$c" = 401 ] && ok "sessione inventata «${v:0:16}» -> 401" || err "sessione inventata «${v:0:16}» -> $c (atteso 401)"
+  done
 fi
 # album condivisi e pagine: risponde l'app (404), non la password di Apache
 if [ -f "$APP/_public.php" ]; then

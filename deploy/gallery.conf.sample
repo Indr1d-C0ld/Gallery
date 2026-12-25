@@ -7,6 +7,9 @@
 # X-Telegram-Bot-Api-Secret-Token). Solo questi quattro file, per nome.
 # 2026-12: pubblici anche gli album condivisi (/a/TOKEN) e le pagine delle
 # immagini (/p/CODICE), che si accendono una per una dal pannello.
+# 1.1.0: si entra con la password OPPURE con una sessione aperta da una passkey.
+# Apache controlla che esista il file della sessione; scadenza e revoca le
+# ricontrolla l'app (_access.php).
 
 <Directory /var/www/html/gallery>
     Options -Indexes -MultiViews
@@ -34,9 +37,23 @@
         Require expr %{REQUEST_URI} =~ m#^/gallery/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#
         # API: niente password, ogni script chiede il suo token in intestazione
         Require expr %{REQUEST_URI} =~ m#^/gallery/api/(upload|images|image|telegram)\.php$#
-        # tutto il resto: credenziali
+        # pagina d'ingresso, con l'accesso con passkey
+        Require expr %{REQUEST_URI} =~ m#^/gallery/entra\.php$#
+        # tutto il resto: una sessione aperta con una passkey, o la password
+        Require expr "%{HTTP_COOKIE} =~ m#(?:^|; )gallery_s=([a-f0-9]{64})(?:;|$)# && -f '/var/lib/gallery/.sessions/' . sha1($1)"
         Require valid-user
     </RequireAny>
+
+    # Qui solo la password: serve per aggiungere una passkey, una sessione non basta
+    <Files "password.php">
+        Require valid-user
+    </Files>
+
+    # Se c'e' almeno una passkey, al posto della finestra della password compare
+    # la pagina d'ingresso; la finestra resta su password.php. (THE_REQUEST:
+    # con ErrorDocument REQUEST_URI e' gia' quello di entra.php)
+    ErrorDocument 401 /gallery/entra.php
+    Header always unset WWW-Authenticate "expr=-f '/var/lib/gallery/.sessions/attive' && %{THE_REQUEST} !~ m#^[A-Z]+ /gallery/password\.php[ ?]#"
 </Directory>
 
 # Doppio lucchetto: file che non devono mai uscire, anche se raggiunti direttamente

@@ -418,7 +418,8 @@ ol.note{padding-left:20px;line-height:1.7}
 .frame.solo,.frame.solo:hover{transform:none}
 .frame.solo img{display:block;max-width:100%;max-height:82vh;width:auto;height:auto;margin:0 auto;background:var(--well)}
 .frame.solo .pub-text{margin:10px 2px 0}
-.bar .btn{text-decoration:none}
+.bar .btn,.pub-login .btn,.dash .btn{text-decoration:none}
+.tokform label{font-family:var(--mono);font-size:12px}
 .sec{font-size:20px;margin:26px 0 6px}
 .sharing{min-width:250px}
 .sharing label{display:flex;gap:6px;align-items:center}

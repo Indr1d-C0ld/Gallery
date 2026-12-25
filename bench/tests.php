@@ -2147,9 +2147,9 @@ group('Percorso configurabile (BASE_PATH)', function () use ($WWW, $TMP) {
   $conf = function (?string $p, string $o = '') use ($d, $sec): array { $p === null ? @unlink("$d/secret.php") : $sec($p); exec('bash ' . escapeshellarg("$d/apply_root_tasks.sh") . " --print-conf $o 2>&1", $x, $rc); return [$rc, implode("\n", $x)]; };
   [$rc, $c] = $conf('/mie/foto');
   check('conf di Apache: cartella, Alias e percorso scelti', $rc === 0 && str_contains($c, "Alias /mie/foto $d\n") && str_contains($c, "<Directory $d>") && str_contains($c, 'RewriteBase /mie/foto/')
-    && substr_count($c, 'm#^/mie/foto/') === 3 && !str_contains($c, '@') && !str_contains($c, 'm#^/' . 'gallery'), $c);
+    && substr_count($c, 'm#^/mie/foto/') === 4 && str_contains($c, 'ErrorDocument 401 /mie/foto/entra.php') && substr_count($c, "-f '$d/.sessions/") === 2 && !str_contains($c, '@') && !str_contains($c, 'm#^/' . 'gallery'), $c);
   [$rc, $c] = $conf('/');
-  check('  dominio intero: nessun Alias', $rc === 0 && !str_contains($c, "\nAlias") && str_contains($c, "RewriteBase /\n") && substr_count($c, 'm#^/') === 3, $c);
+  check('  dominio intero: nessun Alias', $rc === 0 && !str_contains($c, "\nAlias") && str_contains($c, "RewriteBase /\n") && substr_count($c, 'm#^/') === 4 && str_contains($c, 'ErrorDocument 401 /entra.php'), $c);
   check('  --path alla prima installazione; se contraddice secret.php si ferma', str_contains($conf(null, '--path foto')[1], 'RewriteBase /foto/') && $conf('/foto', '--path /altro')[0] === 2 && $conf(null, "--path '/a b'")[0] === 2);
 });
 
@@ -2215,6 +2215,179 @@ group('Citazioni nei testi (find_refs.php)', function () use ($C, $WWW, $TMP) {
   check('ricerca ferma da 40 ore: il cruscotto avvisa', str_contains($panel('v=cruscotto'), 'è ferma da 40 ore'));
   file_put_contents($js, '{rotto'); check('risultato illeggibile: il pannello funziona', browser_get('/gallery/admin/index.php?v=cruscotto')['code'] === 200 && str_contains($panel(), 'id="img-'));
   @unlink($js);
+});
+
+/* ======================================================================= */
+group('Accesso con passkey', function () use ($C, $WWW) {
+  $origin = $C['base']; $rp = parse_url($origin, PHP_URL_HOST); $dir = dirname($C['db']) . '/.sessions'; $jars = [];
+  $u = fn(string $b) => rtrim(strtr(base64_encode($b), '+/', '-_'), '=');
+  $d = fn(string $s) => base64_decode(strtr($s, '-_', '+/'));
+  // un browser con i suoi cookie; $basic: credenziali, o null
+  $go = function (string $jar, string $path, ?array $post = null, ?string $basic = null, array $cookies = [], array $h = []) use (&$jars, $C): array {
+    $jars[$jar] = $cookies + ($jars[$jar] ?? []);
+    if ($jars[$jar]) $h[] = 'Cookie: ' . implode('; ', array_map(fn($k, $v) => "$k=$v", array_keys($jars[$jar]), $jars[$jar]));
+    $ch = curl_init($C['base'] . $path); $set = [];
+    curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_HTTPHEADER => $h, CURLOPT_USERAGENT => UA_FF,
+      CURLOPT_HEADERFUNCTION => function ($c, $l) use (&$set) { $set[] = trim($l); return strlen($l); }]);
+    if ($post !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+    if ($basic !== null) curl_setopt($ch, CURLOPT_USERPWD, $basic);
+    $body = (string) curl_exec($ch); $all = implode("\n", $set);
+    preg_match_all('~^Set-Cookie: ([^=]+)=([^;]*)(.*)$~mi', $all, $m, PREG_SET_ORDER);
+    foreach ($m as [, $k, $v, $rest]) if ($v === '' || $v === 'deleted') unset($jars[$jar][$k]); else $jars[$jar][$k] = $v;
+    return ['code' => curl_getinfo($ch, CURLINFO_RESPONSE_CODE), 'body' => $body, 'h' => $all, 'json' => json_decode($body, true)];
+  };
+  $good = $C['user'] . ':' . $C['pass']; $acc = '/gallery/admin/index.php?v=accessi';
+  $csrf = fn(array $r) => preg_match('~name="csrf" value="([0-9a-f]{64})"~', $r['body'], $m) ? $m[1] : '';
+  $basic = fn(array $r) => (bool) preg_match('~^www-authenticate: basic~mi', $r['h']);
+  // dispositivo finto: chiave EC P-256 (o RSA), firma come un autenticatore vero
+  $device = fn(array $o = ['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']) => ['key' => openssl_pkey_new($o), 'id' => random_bytes(32), 'n' => 0];
+  $client = fn(string $type, string $c, array $x = []) => json_encode($x + ['type' => $type, 'challenge' => $c, 'origin' => $origin, 'crossOrigin' => false], JSON_UNESCAPED_SLASHES);
+  $adata = fn(array $k, int $flags, string $host, string $tail = '') => hash('sha256', $host, true) . chr($flags) . pack('N', $k['n']) . $tail;
+  $new = function (array $k, string $c, array $x = [], int $flags = 0x45, ?string $host = null) use ($u, $client, $adata, $rp): array {
+    $spki = base64_decode(preg_replace('~-----.*?-----|\s~', '', openssl_pkey_get_details($k['key'])['key']));
+    return ['action' => 'register', 'id' => $u($k['id']), 'client' => $u($client('webauthn.create', $c, $x)), 'key' => $u($spki),
+            'auth' => $u($adata($k, $flags, $host ?? $rp, str_repeat("\0", 16) . pack('n', strlen($k['id'])) . $k['id'] . "\xa0"))];
+  };
+  $sign = function (array &$k, string $c, array $x = [], int $flags = 0x05, ?string $host = null, int $step = 1) use ($u, $client, $adata, $rp): array {
+    $k['n'] += $step; $cl = $client('webauthn.get', $c, $x); $a = $adata($k, $flags, $host ?? $rp);
+    openssl_sign($a . hash('sha256', $cl, true), $sig, $k['key'], OPENSSL_ALGO_SHA256);
+    return ['action' => 'login', 'id' => $u($k['id']), 'client' => $u($cl), 'auth' => $u($a), 'sig' => $u($sig)];
+  };
+  $ask = fn(string $jar) => $go($jar, '/gallery/entra.php', ['action' => 'options'])['json']['options'] ?? [];
+  $unblock = fn() => db_bench()->exec("DELETE FROM access_log WHERE ok = 0");
+
+  // --- prima della prima passkey: tutto come prima
+  $r = $go('n', '/gallery/admin/');
+  check('senza passkey: 401 con la finestra della password, come sempre', $r['code'] === 401 && $basic($r) && !is_file("$dir/attive"));
+  $r = $go('n', '/gallery/entra.php');
+  check('  pagina d\'ingresso aperta, solo con «Usa la password»', $r['code'] === 200 && str_contains($r['body'], 'Usa la password') && !str_contains($r['body'], 'data-passkey="login"'));
+  $r = $go('p', $acc, null, $good);
+  check('pannello, Accessi: prima si conferma la password', $r['code'] === 200 && str_contains($r['body'], '/password.php?next=') && !str_contains($r['body'], 'data-passkey="register"'));
+  $t = $csrf($go('p', '/gallery/', null, $good));
+  $r = $go('p', '/gallery/admin/passkey.php', ['action' => 'options', 'csrf' => $t], $good);
+  check('  senza conferma non si aggiunge nulla: 403', $r['code'] === 403 && ($r['json']['ok'] ?? null) === false);
+  check('password.php: senza credenziali 401 con la finestra', ($r = $go('n', '/gallery/password.php'))['code'] === 401 && $basic($r));
+  $r = $go('p', '/gallery/password.php?next=' . rawurlencode($acc), null, $good);
+  check('  con la password torna dove si era', $r['code'] === 303 && str_contains($r['h'], "Location: $acc"));
+  $bad = ['//evil.example/', 'https://evil.example/', '/gallery/../../x', "/gallery/\r\nX: y", '/gallery/\\evil', '/gallery/password.php', '/altro/'];
+  $to = array_map(fn($n) => preg_match('~^Location: (.*)$~mi', $go('p', '/gallery/password.php?next=' . rawurlencode($n), null, $good)['h'], $m) ? $m[1] : '?', $bad);
+  check('  mai verso un altro sito', array_filter($to, fn($x) => !str_starts_with($x, '/gallery/')) === [] && $to[0] === '/gallery/' && $to[1] === '/gallery/' && $to[3] === '/gallery/' && $to[4] === '/gallery/' && $to[5] === '/gallery/', implode(' ', $to));
+  $r = $go('p', $acc, null, $good); $t = $csrf($r);
+  check('  ora il pannello offre di aggiungerla', str_contains($r['body'], 'data-passkey="register"'));
+
+  // --- registrazione
+  $opt = fn() => $go('p', '/gallery/admin/passkey.php', ['action' => 'options', 'csrf' => $t], $good)['json']['options'] ?? [];
+  $reg = fn(array $f, array $x = []) => $go('p', '/gallery/admin/passkey.php', $f + ['csrf' => $t] + $x, $good);
+  $o = $opt(); $k = $device();
+  check('parametri: indirizzo giusto, verifica obbligatoria, nessuna attestazione', ($o['rp']['id'] ?? '') === $rp && $o['authenticatorSelection']['userVerification'] === 'required' && $o['attestation'] === 'none' && strlen($d($o['challenge'])) === 32);
+  check('senza token CSRF: 419', $go('p', '/gallery/admin/passkey.php', ['action' => 'options'], $good)['code'] === 419);
+  $no = [];
+  foreach (['sfida di un altro' => fn($c) => $new($k, $u(random_bytes(32))), 'altro indirizzo' => fn($c) => $new($k, $c, ['origin' => 'https://evil.example']),
+            'altro dominio' => fn($c) => $new($k, $c, [], 0x45, 'evil.example'), 'senza verifica dell\'utente' => fn($c) => $new($k, $c, [], 0x41),
+            'da un riquadro altrui' => fn($c) => $new($k, $c, ['crossOrigin' => true]), 'operazione sbagliata' => fn($c) => $new($k, $c, ['type' => 'webauthn.get']),
+            'chiave illeggibile' => fn($c) => ['key' => $u('no')] + $new($k, $c), 'RSA corta' => fn($c) => $new(['key' => openssl_pkey_new(['private_key_bits' => 1024])] + $k, $c),
+            'altra curva' => fn($c) => $new(['key' => openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'secp384r1'])] + $k, $c),
+            'id diverso' => fn($c) => ['id' => $u('altro')] + $new($k, $c), 'campi mancanti' => fn($c) => ['action' => 'register']] as $what => $f) {
+    $r = $reg($f($opt()['challenge']));
+    if ($r['code'] !== 400 || ($r['json']['ok'] ?? null) !== false) $no[] = "$what: {$r['code']}";
+  }
+  check('registrazioni false rifiutate', !$no && (int) q1("SELECT COUNT(*) FROM passkeys") === 0, implode(', ', $no));
+  $f = $new($k, $opt()['challenge']); $r = $reg($f, ['name' => "  Telefono <b>\n di prova "]);
+  check('passkey aggiunta', ($r['json']['ok'] ?? false) === true && q1("SELECT name FROM passkeys") === 'Telefono <b> di prova' && is_file("$dir/attive"), $r['body']);
+  check('  la stessa risposta non vale due volte', $reg($f)['code'] === 400);
+  check('  né la stessa passkey', $reg($new($k, $opt()['challenge']))['code'] === 400 && (int) q1("SELECT COUNT(*) FROM passkeys") === 1);
+  $r = $go('p', $acc, null, $good);
+  check('  nel pannello, con il nome reso innocuo', str_contains($r['body'], 'Telefono &lt;b&gt; di prova') && !str_contains($r['body'], 'Telefono <b>'));
+
+  // --- ingresso
+  $r = $go('n', '/gallery/admin/index.php?v=album');
+  check('con una passkey: 401 con la pagina d\'ingresso, senza finestra', $r['code'] === 401 && !$basic($r) && str_contains($r['body'], 'data-passkey="login"') && str_contains($r['body'], 'data-next="/gallery/admin/index.php?v=album"'));
+  check('  un nome sbagliato mandato ad Apache non apre nulla', !str_contains($r['body'], 'tentativo') && !str_contains($r['body'], 'img-'));
+  check('  password.php ha ancora la finestra', $basic($go('n', '/gallery/password.php')));
+  check('  la password funziona come prima', $go('b', '/gallery/admin/', null, $good)['code'] === 200);
+  $o = $ask('d');
+  check('parametri: solo le passkey di Gallery', count($o['allowCredentials']) === 1 && $o['allowCredentials'][0]['id'] === $u($k['id']) && $o['rpId'] === $rp);
+  $no = [];
+  foreach (['sfida di un altro' => fn($c) => $sign($k, $u(random_bytes(32))), 'altro indirizzo' => fn($c) => $sign($k, $c, ['origin' => 'https://evil.example']),
+            'altro dominio' => fn($c) => $sign($k, $c, [], 0x05, 'evil.example'), 'senza impronta o PIN' => fn($c) => $sign($k, $c, [], 0x01),
+            'operazione sbagliata' => fn($c) => $sign($k, $c, ['type' => 'webauthn.create']), 'firma di un\'altra chiave' => function ($c) use ($device, $k, $sign) { $x = $device(); $x['id'] = $k['id']; $x['n'] = 50; return $sign($x, $c); },
+            'passkey sconosciuta' => function ($c) use ($device, $sign) { $x = $device(); return $sign($x, $c); }, 'firma alterata' => fn($c) => ['sig' => $u(random_bytes(70))] + $sign($k, $c),
+            'campi mancanti' => fn($c) => ['action' => 'login'], 'campi a elenco' => fn($c) => ['client' => ['x'], 'id' => ['y']] + $sign($k, $c)] as $what => $f) {
+    $r = $go('d', '/gallery/entra.php', $f($ask('d')['challenge']));
+    if ($r['code'] !== 403 || isset($jars['d']['gallery_s'])) $no[] = "$what: {$r['code']}";
+  }
+  check('accessi falsi rifiutati', !$no && (int) q1("SELECT COUNT(*) FROM access_sessions") === 0, implode(', ', $no));
+  check('  e scritti nel registro', (int) q1("SELECT COUNT(*) FROM access_log WHERE event='passkey' AND ok=0") === 10);
+  $c = $ask('d')['challenge']; $f = $sign($k, $c); $r = $go('d', '/gallery/entra.php', $f); $s = $jars['d']['gallery_s'] ?? '';
+  check('accesso con passkey', ($r['json']['ok'] ?? false) === true && strlen($s) === 64, $r['body']);
+  check('  cookie: HttpOnly, SameSite, 30 giorni, solo per Gallery', preg_match('~^Set-Cookie: gallery_s=.*$~mi', $r['h'], $m) && preg_match('~httponly~i', $m[0]) && preg_match('~samesite=lax~i', $m[0]) && preg_match('~path=/gallery/(;|$)~i', $m[0]) && preg_match('~max-age=(\d+)~i', $m[0], $a) && abs($a[1] - 30 * 86400) < 5, $m[0] ?? '');
+  check('  nel database e nel file solo l\'impronta', q1("SELECT hash FROM access_sessions") === sha1($s) && is_file("$dir/" . sha1($s)) && !is_file("$dir/$s"));
+  check('  la stessa firma non vale due volte', $go('e', '/gallery/entra.php', $f)['code'] === 403 && $go('d', '/gallery/entra.php', $f)['code'] === 403);
+  $codes = array_map(fn($p) => $go('d', $p)['code'], ['/gallery/', '/gallery/admin/', $acc, '/gallery/admin/index.php?v=strumenti', "/gallery/view.php?c=" . q1("SELECT short FROM images WHERE deleted_at IS NULL LIMIT 1")]);
+  check('  apre galleria, pannello e immagini', array_unique($codes) === [200], implode(' ', $codes));
+  $r = $go('d', '/gallery/admin/index.php?v=album', ['act' => 'album_meta', 'csrf' => $csrf($go('d', '/gallery/admin/')), 'name' => 'x']);
+  check('  e permette di lavorare', $r['code'] === 303, "{$r['code']}");
+  check('  entra.php, già dentro, porta alla galleria', $go('d', '/gallery/entra.php')['code'] === 303);
+
+  // --- che cosa una sessione non può fare
+  $t2 = $csrf($go('d', $acc)); $liar = 'altro:qualsiasi';
+  check('la sessione da sola non aggiunge passkey', $go('d', '/gallery/admin/passkey.php', ['action' => 'options', 'csrf' => $t2])['code'] === 403);
+  check('  nemmeno con un nome inventato in Authorization', $go('d', '/gallery/admin/passkey.php', ['action' => 'options', 'csrf' => $t2], $liar)['code'] === 403
+    && $go('d', '/gallery/password.php', null, $liar)['code'] === 401 && $go('d', '/gallery/password.php')['code'] === 401 && $go('d', '/gallery/admin/passkey.php', ['action' => 'options', 'csrf' => $t2], $liar)['code'] === 403);
+  check('  e quel nome non compare come utente', str_contains($go('d', '/gallery/admin/', null, $liar)['body'], 'utente ' . $C['user']));
+  $no = [];
+  foreach (['inventata' => str_repeat('0', 64), 'impronta al posto del cookie' => sha1($s), 'attive' => 'attive', 'percorso' => '../gallery.db', 'vuota' => '', 'maiuscole' => strtoupper($s), 'con coda' => $s . '0'] as $what => $v) {
+    if (($r = $go("x$what", '/gallery/admin/', null, null, ['gallery_s' => $v]))['code'] !== 401) $no[] = "$what: {$r['code']}";
+  }
+  check('cookie falsi rifiutati', !$no, implode(', ', $no));
+  touch("$dir/" . sha1(str_repeat('a', 64)));
+  $r = $go('f', '/gallery/admin/', null, null, ['gallery_s' => str_repeat('a', 64)]);
+  check('file senza riga nel database: Apache passa, l\'app no', $r['code'] === 401 && str_contains($r['body'], 'data-passkey="login"'));
+
+  // --- contatore, scadenza, chiusura
+  $k['n'] = 0; $r = $go('g', '/gallery/entra.php', $sign($k, $ask('g')['challenge']));
+  check('contatore tornato indietro: rifiutata', $r['code'] === 403 && str_contains($r['json']['error'], 'contatore'));
+  $k['n'] = 100; $r = $go('g', '/gallery/entra.php', $sign($k, $ask('g')['challenge']));
+  check('secondo dispositivo', $r['code'] === 200 && (int) q1("SELECT COUNT(*) FROM access_sessions") === 2);
+  db_bench()->exec("UPDATE access_sessions SET expires_at=" . (time() - 1) . " WHERE hash='" . sha1($jars['g']['gallery_s']) . "'");
+  $f = "$dir/" . sha1($jars['g']['gallery_s']);
+  check('scaduta: 401 anche se il file c\'è ancora', is_file($f) && $go('g', '/gallery/admin/')['code'] === 401);
+  $go('d', $acc); check('  il file si toglie da solo, con quelli estranei', !is_file($f) && !is_file("$dir/" . sha1(str_repeat('a', 64))) && is_file("$dir/" . sha1($s)));
+  $go('g', '/gallery/entra.php', $sign($k, $ask('g')['challenge'])); $id = q1("SELECT id FROM access_sessions WHERE hash=?", [sha1($jars['g']['gallery_s'])]);
+  $r = $go('d', $acc); check('Accessi elenca le due sessioni e segna questa', substr_count($r['body'], 'Firefox su Linux') >= 2 && substr_count($r['body'], '>questa<') === 1 && str_contains($r['body'], 'Chiudi tutte le altre'));
+  $go('d', $acc, ['act' => 'session_close', 'id' => $id, 'csrf' => $t2]);
+  check('  chiusa dal pannello: l\'altro dispositivo è fuori, questo no', $go('g', '/gallery/admin/')['code'] === 401 && $go('d', '/gallery/admin/')['code'] === 200);
+  $go('g', '/gallery/entra.php', $sign($k, $ask('g')['challenge'])); $go('d', $acc, ['act' => 'sessions_close', 'csrf' => $t2]);
+  check('  «Chiudi tutte le altre»', $go('g', '/gallery/admin/')['code'] === 401 && $go('d', '/gallery/admin/')['code'] === 200);
+  $old = $s; $r = $go('d', $acc, ['act' => 'logout', 'csrf' => $t2]);
+  check('uscita: il cookie di prima non vale più', $r['code'] === 303 && !isset($jars['d']['gallery_s']) && $go('h', '/gallery/admin/', null, null, ['gallery_s' => $old])['code'] === 401);
+
+  $go('q', '/gallery/password.php', null, $good); $t3 = $csrf($go('q', $acc, null, $good)); $go('q', $acc, ['act' => 'logout', 'csrf' => $t3], $good);
+  check('  e la conferma della password decade subito', !str_contains($go('q', $acc, null, $good)['body'], 'data-passkey="register"'));
+
+  // --- RSA, passkey sincronizzata, tentativi, rimozione
+  $k2 = $device(['private_key_bits' => 2048]); $reg($new($k2, $opt()['challenge'], [], 0x5d));
+  $f = $sign($k2, $ask('i')['challenge'], [], 0x1d, null, 0); $r = $go('i', '/gallery/entra.php', $f);
+  $r2 = $go('i2', '/gallery/entra.php', $sign($k2, $ask('i2')['challenge'], [], 0x1d, null, 0));
+  check('RSA (Windows Hello) e contatore sempre a zero (sincronizzate)', $r['code'] === 200 && $r2['code'] === 200 && (int) q1("SELECT synced FROM passkeys ORDER BY id DESC LIMIT 1") === 1, $r['body']);
+  $unblock(); for ($i = 0; $i < 20; $i++) $go('j', '/gallery/entra.php', ['action' => 'login']);
+  check('dopo 20 errori: 429; chi è dentro continua', $go('j', '/gallery/entra.php', ['action' => 'options'])['code'] === 429 && $go('i', '/gallery/admin/')['code'] === 200);
+  $unblock();
+  rename($dir, "$dir-via"); touch($dir); $r = $go('m', '/gallery/entra.php', $sign($k2, $ask('m')['challenge'], [], 0x1d, null, 0));
+  check('cartella delle sessioni inutilizzabile: lo dice, e nessuna sessione a metà', $r['code'] === 403 && str_contains($r['json']['error'], 'password') && !isset($jars['m']['gallery_s']) && (int) q1("SELECT COUNT(*) FROM access_sessions") === 2, $r['body']);
+  unlink($dir); rename("$dir-via", $dir); $unblock();
+  $ids = db_bench()->query("SELECT id FROM passkeys ORDER BY id DESC")->fetchAll(PDO::FETCH_COLUMN);
+  $go('p', $acc, ['act' => 'passkey_del', 'id' => $ids[0], 'csrf' => $t], $good);
+  check('passkey rimossa: le sue sessioni si chiudono', $go('i', '/gallery/admin/')['code'] === 401 && (int) q1("SELECT COUNT(*) FROM access_sessions") === 0 && is_file("$dir/attive"));
+  $go('p', $acc, ['act' => 'passkey_del', 'id' => $ids[1], 'csrf' => $t], $good);
+  check('tolta l\'ultima: torna la finestra della password', !is_file("$dir/attive") && $basic($go('n', '/gallery/admin/')));
+  $log = $go('p', $acc, null, $good)['body'];
+  check('registro: accessi, aggiunte, rimozioni, uscita', str_contains($log, 'Accesso con passkey') && str_contains($log, 'Passkey aggiunta') && str_contains($log, 'Passkey rimossa') && str_contains($log, 'Uscita'));
+  check('i file dell\'accesso non si servono', !in_array(200, array_map(fn($p) => req('GET', "/gallery/$p", ['auth' => true])['code'], ['_access.php', '.sessions/attive', '.sessions/']), true));
+  // config.php di una versione precedente: la password continua, le passkey no
+  $cfg = file_get_contents("$WWW/config.php"); file_put_contents("$WWW/config.php", str_replace("return apache_user() ?? access_session()['user'] ?? null;", "return \$_SERVER['PHP_AUTH_USER'] ?? null;", $cfg));
+  $r = $go('p', $acc, null, $good); file_put_contents("$WWW/config.php", $cfg);
+  check('config.php vecchio: il pannello lo dice', $r['code'] === 200 && str_contains($r['body'], 'config.sample.php'));
 });
 
 /* ======================================================================= */

@@ -139,7 +139,9 @@ mkdir -p "$WWW/stats"
 cp "$HERE/router.php" "$HERE/tests.php" "$HERE/tgmock.php" "$BENCH/tools/"
 # Altra posizione: prove e router sono scritti per /gallery, si traducono qui. Il
 # config.php dell'installazione puo' essere vecchio: si prova quello del codice.
-if [ "$BASE" != /gallery ]; then
+if [ "$BASE" = /gallery ]; then
+  grep -q access_session "$WWW/config.php" || { echo "  ··  config.php dell'installazione precede la 1.1.0: si prova quello del codice"; cp "$CODE/config.sample.php" "$WWW/config.php"; }
+else
   php -r '[$_, $b] = $argv; foreach (array_slice($argv, 2) as $f) file_put_contents($f, strtr(file_get_contents($f),
     ["/gallery/" => "$b/", "\\\\/gallery\\\\/" => str_replace("/", "\\\\/", "$b/")]));' "$BASE" "$BENCH/tools/router.php" "$BENCH/tools/tests.php"
   cp "$CODE/config.sample.php" "$WWW/config.php"

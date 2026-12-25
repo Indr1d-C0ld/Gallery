@@ -10,14 +10,15 @@ require_once __DIR__ . "/../_ingest.php";
 require_once __DIR__ . "/../_panel.php";
 require_once __DIR__ . "/../_editor.php";
 require_once __DIR__ . "/../_public.php";
+require_once __DIR__ . "/../_access.php";
 
 require_login();
 csrf_token();
 
 /* Viste: foglio di lavoro (default), album, etichette, link a scadenza,
- * cruscotto, strumenti (API, screenshot, Telegram), cestino */
+ * cruscotto, strumenti (API, screenshot, Telegram), accessi (passkey), cestino */
 $VIEWS = ['' => 'Foglio di lavoro', 'album' => 'Album', 'etichette' => 'Etichette', 'link' => 'Link',
-          'cruscotto' => 'Cruscotto', 'strumenti' => 'Strumenti', 'cestino' => 'Cestino'];
+          'cruscotto' => 'Cruscotto', 'strumenti' => 'Strumenti', 'accessi' => 'Accessi', 'cestino' => 'Cestino'];
 $view  = get_str('v');
 if (!isset($VIEWS[$view])) $view = '';
 
@@ -227,6 +228,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $done = token_revoke((int) post_str('id'));
     flash($done ? "Token revocato: da adesso l'API lo rifiuta" : "Token non trovato o già revocato", $done);
 
+  } elseif ($act === 'passkey_del') {
+    $done = passkey_delete((int) post_str('id'));
+    flash($done ? "Passkey rimossa, con le sue sessioni" : "Passkey non trovata", $done);
+
+  } elseif ($act === 'session_close') {
+    $done = access_session_close((int) post_str('id'));
+    flash($done ? "Sessione chiusa: quel dispositivo dovrà entrare di nuovo" : "Sessione non trovata o già chiusa", $done);
+
+  } elseif ($act === 'sessions_close') {
+    $n = access_sessions_close_others();
+    flash($n === 0 ? "Nessun'altra sessione da chiudere" : ($n === 1 ? "Chiusa un'altra sessione" : "Chiuse altre $n sessioni"));
+
+  } elseif ($act === 'logout') {
+    access_logout();
+    header('Location: ' . $BASE_URL . '/entra.php', true, 303);
+    exit;
+
   } elseif ($act === 'tg_webhook') {
     $on = post_str('on') === '1';
     $r = $on ? tg_call('setWebhook', ['url' => tg_webhook_url(), 'secret_token' => tg_secret(),
@@ -311,6 +329,9 @@ if ($view === '' || $view === 'cestino') {
   $sub = count(array_filter(array_merge($links, $albumLinks), fn($l) => $l['state'] === 'attivo')) . ' link attivi';
 } elseif ($view === 'strumenti') {
   $sub = 'strumenti';
+} elseif ($view === 'accessi') {
+  access_sync();
+  $sub = 'accessi';
 } else {
   $tags = tag_list();
   $sub = count($tags) . ' etichette';
@@ -964,6 +985,91 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
       <form method="post"><?= csrf_field() ?><input type="hidden" name="act" value="tg_pair">
         <button type="submit" class="ghost">Genera un codice di collegamento</button></form>
     <?php endif; ?>
+  </section>
+</div>
+
+<?php elseif ($view === 'accessi'): /* ===================== ACCESSI ===================== */
+  $missing  = access_missing();
+  $keys     = passkey_list();
+  $sessions = access_sessions_list();
+  $mine     = access_session();
+  $rp       = passkey_rp();
+  $when     = fn($t) => $t ? h(date('d/m/Y H:i', (int) $t)) : 'mai';
+?>
+<div class="dash">
+  <section class="card wide" id="passkey">
+    <h2>Passkey</h2>
+    <p class="note">Per entrare con l'impronta, il volto o il PIN del dispositivo. La password continua a valere: chi la conosce entra comunque,
+      e serve per aggiungere un'altra passkey.</p>
+    <?php if ($missing === 'config'): ?>
+      <div class="warnbox">Il tuo <code>config.php</code> è di una versione precedente e non conosce le passkey: rifallo da
+        <code>config.sample.php</code>. I segreti stanno in <code>secret.php</code> e non cambiano.</div>
+    <?php elseif ($missing === 'apache'): ?>
+      <div class="warnbox">Apache accetta ancora solo la password. Una volta, da root: <code><?= h(root_command()) ?></code></div>
+    <?php endif; ?>
+    <?php if ($keys): ?>
+    <div class="tbl-scroll"><table class="ws">
+      <tr><th>Passkey</th><th>Creata</th><th>Ultimo uso</th><th>Sessioni</th><th>Azioni</th></tr>
+      <?php foreach ($keys as $k): ?>
+      <tr><td><b><?= h($k['name']) ?></b><br><span style="color:var(--muted)"><?= $k['synced'] ? 'sincronizzata fra i tuoi dispositivi' : 'solo su quel dispositivo' ?></span>
+          <?php if ($k['rp_id'] !== $rp): ?><br><span class="use warn">vale solo su <?= h($k['rp_id']) ?></span><?php endif; ?></td>
+        <td><?= $when($k['created_at']) ?></td><td><?= $when($k['last_used_at']) ?></td><td><?= (int) $k['sessions'] ?></td>
+        <td><form method="post" data-confirm="Rimuovere la passkey «<?= h($k['name']) ?>»? Si chiudono anche le sue sessioni."><?= csrf_field() ?>
+          <input type="hidden" name="act" value="passkey_del"><input type="hidden" name="id" value="<?= (int) $k['id'] ?>">
+          <button type="submit" class="danger">Rimuovi</button></form></td></tr>
+      <?php endforeach; ?>
+    </table></div>
+    <?php endif; ?>
+    <?php if ($missing === ''): ?>
+      <?php if (password_is_fresh()): ?>
+      <div class="tokform" data-passkey-box hidden><?= csrf_field() ?>
+        <label>Nome della passkey <input type="text" id="pk-name" maxlength="60" placeholder="<?= h(ua_label()) ?>"></label>
+        <button type="button" data-passkey="register" data-url="passkey.php" data-next="<?= h(base_path() . '/admin/index.php?v=accessi') ?>">Aggiungi questa passkey</button>
+      </div>
+      <p class="note" data-passkey-say role="status">Il dispositivo ti chiederà di confermare.</p>
+      <?php passkey_js(); else: ?>
+      <p><a class="btn" href="<?= h($B) ?>/password.php?next=<?= h(rawurlencode(base_path() . '/admin/index.php?v=accessi')) ?>">Aggiungi una passkey</a></p>
+      <p class="note">Prima si passa dalla password, anche se sei già dentro: se il browser la ricorda non la chiede.</p>
+      <?php endif; ?>
+    <?php endif; ?>
+  </section>
+
+  <section class="card wide" id="sessioni">
+    <h2>Sessioni aperte</h2>
+    <p class="note"><?= $mine ? 'Stai usando la passkey «' . h($mine['passkey']) . '».' : 'Stai usando la password: il browser la ricorda finché non lo chiudi, e qui non compare.' ?>
+      Una sessione dura <?= SESSION_DAYS ?> giorni.</p>
+    <?php if ($sessions): ?>
+    <div class="tbl-scroll"><table class="ws">
+      <tr><th>Dispositivo</th><th>Aperta</th><th>Ultimo uso</th><th>Scade</th><th>Azioni</th></tr>
+      <?php foreach ($sessions as $s): $here = $mine && $mine['id'] === $s['id']; ?>
+      <tr><td><b><?= h($s['device']) ?></b><?= $here ? ' <span class="use on">questa</span>' : '' ?><br><span style="color:var(--muted)">passkey «<?= h($s['passkey']) ?>» · <?= h($s['ip']) ?></span></td>
+        <td><?= $when($s['created_at']) ?></td><td><?= $when($s['last_used_at']) ?></td><td><?= h(date('d/m/Y', (int) $s['expires_at'])) ?></td>
+        <td><form method="post"><?= csrf_field() ?>
+          <?php if ($here): ?><input type="hidden" name="act" value="logout"><button type="submit" class="ghost">Esci</button>
+          <?php else: ?><input type="hidden" name="act" value="session_close"><input type="hidden" name="id" value="<?= (int) $s['id'] ?>"><button type="submit" class="danger">Chiudi</button><?php endif; ?></form></td></tr>
+      <?php endforeach; ?>
+    </table></div>
+    <?php if (count($sessions) > ($mine ? 1 : 0)): ?>
+    <form method="post" data-confirm="Chiudere tutte le <?= $mine ? 'altre ' : '' ?>sessioni aperte con una passkey?"><?= csrf_field() ?><input type="hidden" name="act" value="sessions_close">
+      <button type="submit" class="ghost">Chiudi tutte<?= $mine ? ' le altre' : '' ?></button></form>
+    <?php endif; ?>
+    <?php else: ?><p class="note">Nessuna sessione aperta con una passkey.</p><?php endif; ?>
+  </section>
+
+  <section class="card wide" id="registro">
+    <h2>Registro</h2>
+    <p class="note">Gli ultimi accessi con passkey e le modifiche, conservati <?= ACCESS_LOG_DAYS ?> giorni. Chi entra con la password lo registra Apache nei suoi log:
+      qui compare solo se passa dalla pagina d'ingresso.</p>
+    <?php if ($log = access_log_list()): ?>
+    <div class="tbl-scroll"><table class="dt">
+      <tr><th>Quando</th><th>Che cosa</th><th>Da dove</th></tr>
+      <?php foreach ($log as $r): ?>
+      <tr><td><?= $when($r['at']) ?></td>
+        <td><?= $r['ok'] ? '' : '<span class="use warn">non riuscito</span> ' ?><?= h(ACCESS_EVENTS[$r['event']] ?? $r['event']) ?><?= $r['detail'] !== '' ? ' <span class="note">' . h($r['detail']) . '</span>' : '' ?></td>
+        <td><?= h($r['device']) ?> <span class="note"><?= h($r['ip']) ?></span></td></tr>
+      <?php endforeach; ?>
+    </table></div>
+    <?php else: ?><p class="note">Ancora niente.</p><?php endif; ?>
   </section>
 </div>
 

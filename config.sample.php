@@ -112,23 +112,23 @@ $TELEGRAM_BOT_TOKEN = (string) ($__secret['TELEGRAM_BOT_TOKEN'] ?? '');
 $TELEGRAM_ALBUM     = (string) ($__secret['TELEGRAM_ALBUM'] ?? 'Telegram');
 $TELEGRAM_API       = rtrim((string) ($__secret['TELEGRAM_API'] ?? 'https://api.telegram.org'), '/');
 
-/* --- Difesa in profondità: richiede che Apache abbia già autenticato ---- */
-$ENFORCE_PHP_AUTH = true;   // metti false solo se PHP_AUTH_USER non arriva
+/* --- Difesa in profondità: Apache ha già autenticato, qui si ricontrolla --
+ * Vale il nome verificato da Apache oppure una sessione aperta con una passkey
+ * e non scaduta (_access.php). */
+$ENFORCE_PHP_AUTH = true;   // metti false solo se REMOTE_USER non arriva
 
 function current_user(): ?string {
-  foreach (['PHP_AUTH_USER', 'REMOTE_USER', 'REDIRECT_REMOTE_USER'] as $k) {
-    if (!empty($_SERVER[$k])) return (string) $_SERVER[$k];
-  }
-  return null;
+  require_once __DIR__ . '/_images.php';
+  require_once __DIR__ . '/_access.php';
+  return apache_user() ?? access_session()['user'] ?? null;
 }
 
 function require_login(): void {
   global $ENFORCE_PHP_AUTH;
   if (!$ENFORCE_PHP_AUTH) return;
-  if (current_user() === null) {
-    header('WWW-Authenticate: Basic realm="Gallery - Accesso riservato"');
+  if (current_user() === null) {   // per esempio una sessione scaduta poco fa
     http_response_code(401);
-    exit('auth required');
+    access_page();
   }
 }
 

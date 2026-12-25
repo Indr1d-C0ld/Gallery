@@ -10,7 +10,7 @@ pannello di amministrazione, e un tema "provini fotografici / contact sheet"
 con supporto a chiaro/scuro (automatico o a scelta manuale).
 
 Nessun framework, nessun database server, nessuna build. Pensato per un
-singolo utente dietro HTTP Basic Auth, con le sole immagini pubblicamente
+singolo utente, che entra con una password o con una passkey, con le sole immagini pubblicamente
 raggiungibili (hotlink) per poterle incollare su forum/siti esterni. A scelta,
 un album si condivide con un link e un'immagine può avere una sua pagina.
 
@@ -41,8 +41,10 @@ bash bench/run.sh --sample --serve
 | Percorso | Ruolo |
 |---|---|
 | `index.php` | galleria: griglia "contact sheet", album (con panoramica e copertine), etichette, ricerca, lightbox, caricamento (più file, incolla, trascina) |
-| `admin/index.php` | pannello: foglio di lavoro a griglia con scheda laterale, azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci, condivisione), etichette, link a scadenza, cruscotto, strumenti, cestino; avviso prima di eliminare un'immagine ancora in uso |
+| `admin/index.php` | pannello: foglio di lavoro a griglia con scheda laterale, azioni su più immagini e uso di ogni immagine, album (descrizione, copertina, ordine, rinomina/unisci, condivisione), etichette, link a scadenza, cruscotto, strumenti, accessi, cestino; avviso prima di eliminare un'immagine ancora in uso |
 | `admin/tools.php` | configurazioni pronte, ognuna con un token suo: ShareX (`.sxcu`) e script per Flameshot |
+| `admin/passkey.php` | aggiunge una passkey, dopo la conferma della password |
+| `entra.php` / `password.php` | pagina d'ingresso con l'accesso con passkey; ingresso con la sola password |
 | `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); dati nascosti tolti, doppioni riconosciuti |
 | `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza |
 | `api/telegram.php` | webhook del bot Telegram: una foto mandata al bot torna indietro come link |
@@ -57,6 +59,7 @@ bash bench/run.sh --sample --serve
 | `_panel.php` | foglio di lavoro del pannello: tessere, scheda laterale, risposte JSON alle azioni |
 | `_editor.php` | editor della scheda: ritaglio e zone coperte |
 | `_public.php` | link degli album, password, ZIP, pagine pubbliche |
+| `_access.php` | passkey, sessioni e registro degli accessi |
 | `_api.php` / `_telegram.php` | token con permessi e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `check_files.php` | controllo notturno (cron): gli originali sono ancora quelli caricati? Recupera quelli rovinati da una copia di sicurezza |
@@ -191,6 +194,20 @@ si perde si revoca quello, e gli altri continuano a funzionare.
 - `API_TOKEN` in `secret.php` continua a valere, con tutti i permessi. Il
   pannello ne mostra l'ultimo uso: quando nessuno lo usa più, si può svuotare.
 
+**Accesso con passkey.** Dalla vista Accessi del pannello si aggiunge una passkey:
+da lì in poi si entra con l'impronta, il volto o il PIN del dispositivo, e al
+posto della finestra del browser compare una pagina d'ingresso.
+
+- La password resta valida, come riserva: chi la conosce entra comunque.
+- Per aggiungere una passkey serve la password. Chi rubasse una sessione aperta
+  non potrebbe crearsi un altro ingresso.
+- Una sessione dura 30 giorni. Si chiude dal pannello, da sola o con tutte le
+  altre; togliendo una passkey si chiudono anche le sue.
+- Una passkey vale solo per il dominio in cui è nata, e solo in HTTPS.
+- Il registro tiene per 180 giorni accessi, tentativi falliti e modifiche, con
+  indirizzo IP e browser. Chi manda la password direttamente resta nei log di
+  Apache.
+
 **Dove sono citate.** Le statistiche sanno solo chi ha guardato un'immagine di
 recente. `find_refs.php` legge invece i testi di un sito, sorgenti Markdown o
 pagine HTML, e segna quali pagine la contengono, bozze comprese. La scheda le
@@ -244,10 +261,15 @@ installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comand
 
 ## Sicurezza
 
-- Tutta l'app dietro **HTTP Basic Auth**; solo `i.php` (e le route `/i/`, `/t/`)
+- Tutta l'app dietro **Apache**, che chiede la password (Basic Auth) o una
+  sessione aperta con una passkey; solo `i.php` (e le route `/i/`, `/t/`)
   restano pubbliche per l'hotlink — vedi `deploy/gallery.conf.sample`. Sono
   pubblici anche `/a/TOKEN` (album condivisi, 22 caratteri casuali) e
   `/p/CODICE` (solo per le immagini che hanno la pagina accesa).
+- **Sessioni con passkey**: cookie casuale di 256 bit, `HttpOnly` e `SameSite`.
+  Apache controlla che la sessione esista (un file vuoto con l'impronta del
+  cookie, accanto al database), l'app che non sia scaduta o revocata. Sono
+  pubblici `entra.php` e nient'altro; `password.php` accetta solo la password.
 - **CSRF** su upload e azioni admin; **CSP**/`X-Frame-Options`/`nosniff` sulle
   pagine applicative; `uploads/` e `thumbs/` non eseguono PHP.
 - MIME validato via `finfo` (whitelist jpeg/png/gif/webp — niente SVG);
@@ -347,6 +369,13 @@ Il database si adegua da solo alla prima richiesta. Le versioni hanno un numero
 [CHANGELOG](CHANGELOG.md) dice che cosa. Prima di aggiornare conviene copiare il
 database e `uploads/`.
 
+**Per usare le passkey, da una versione precedente alla 1.1.0:** rifare
+`config.php` (`sudo cp config.sample.php config.php`: i segreti stanno in
+`secret.php`) e installare la nuova conf di Apache con
+`sudo bash apply_root_tasks.sh --yes --host tuo-dominio.tld`. Senza, si continua a
+entrare con la password. La conf di prima resta accanto, in
+`gallery.conf.bak.DATA`: per tornare indietro basta rimetterla e ricaricare Apache.
+
 **Da una versione precedente al 25/12/2026 (10):** gli album
 condivisi e le pagine delle immagini richiedono la nuova conf di Apache. Basta
 rilanciare `sudo bash apply_root_tasks.sh --yes --host tuo-dominio.tld`; fino
@@ -355,7 +384,7 @@ segnala.
 
 ## Requisiti
 
-PHP 8.1+ con `pdo_sqlite`, `gd`, `fileinfo`; Apache con `mod_rewrite` e
+PHP 8.1+ con `pdo_sqlite`, `gd`, `fileinfo`, `openssl`; Apache con `mod_rewrite` e
 `mod_headers`; SQLite compilato con FTS5 (opzionale — senza, la ricerca
 ricade su `LIKE`).
 

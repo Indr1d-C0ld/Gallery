@@ -26,21 +26,32 @@ function bench_route() {
   $public = (bool) preg_match('#^/gallery/(i\.php$|i/[A-Za-z0-9_-]+$|t/[A-Za-z0-9_-]+$)#', $path)
          || (bool) preg_match('#^/gallery/((album|page)\.php$|a/[A-Za-z0-9_-]{22}(/(zip|o|[it]/[A-Za-z0-9_-]{12}))?$|p/[A-Za-z0-9_-]+(\.jpg)?$)#', $path)
          || (bool) preg_match('#^/gallery/api/(upload|images|image|telegram)\.php$#', $path);
+  $public = $public || $path === '/gallery/entra.php';
   $authed = ($_SERVER['PHP_AUTH_USER'] ?? null) === $cfg['user']
          && hash_equals($cfg['pass'], (string) ($_SERVER['PHP_AUTH_PW'] ?? ''));
   // run.sh --serve: banco da provare a mano nel browser, gia' "autenticato"
   if (!empty($cfg['autologin'])) { $authed = true; $_SERVER['PHP_AUTH_USER'] = $cfg['user']; }
-  if (!$authed) unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']);
-  if (!$public && !$authed) {
-    header('WWW-Authenticate: Basic realm="Gallery - Accesso riservato"');
-    return 401;
+  // Sessione aperta con una passkey: come Apache, conta solo che esista il file.
+  // password.php non la accetta. Con la sessione PHP_AUTH_USER resta cio' che ha
+  // mandato il browser, non verificato: succede anche con mod_php.
+  $sess = dirname($cfg['db']) . '/.sessions/';
+  $session = $path !== '/gallery/password.php' && preg_match('~(?:^|; )gallery_s=([a-f0-9]{64})(?:;|$)~', $_SERVER['HTTP_COOKIE'] ?? '', $m) && is_file($sess . sha1($m[1]));
+  if (!$authed && !$session) unset($_SERVER['PHP_AUTH_USER'], $_SERVER['PHP_AUTH_PW']);
+  if (!$public && !$authed && !$session) {
+    // ErrorDocument 401: la pagina d'ingresso, con la finestra della password
+    // solo se non ci sono passkey o su password.php
+    if (!is_file($sess . 'attive') || $path === '/gallery/password.php') header('WWW-Authenticate: Basic realm="Gallery - Accesso riservato"');
+    http_response_code(401);
+    $_SERVER['REDIRECT_REMOTE_USER'] = 'tentativo';   // Apache ci mette il nome di chi ha sbagliato
+    $_SERVER['REQUEST_METHOD'] = 'GET'; $_POST = $_GET = [];
+    return $root . '/gallery/entra.php';
   }
   if ($authed) $_SERVER['REMOTE_USER'] = $cfg['user'];
 
   // File e cartelle che Apache nega
   if (preg_match('#^/gallery/(bench(/|$)|stats(/|$)|_orig_backup_|(.*/)?\.)#', $path)) return 404;
   if (preg_match('#\.(db|db-wal|db-shm|sqlite|sql|md|log|bak|sh)$#', $path)) return 403;
-  if (preg_match('#/(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|_public|config)\.php$#', $path)) return 403;
+  if (preg_match('#/(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|_public|_access|config)\.php$#', $path)) return 403;
   if (preg_match('#^/gallery/(uploads|thumbs)/.*\.(php|phtml|phar)$#', $path)) return 403;
 
   // Riscritture

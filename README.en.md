@@ -9,8 +9,8 @@ albums, full-text search (FTS5), Markdown/BBCode snippets ready for forums, an
 admin panel, and a photographic "contact sheet" theme, light or dark (automatic
 or chosen by hand).
 
-No framework, no database server, no build step. It is made for a single user
-behind HTTP Basic Auth: only the images are publicly reachable (hotlinks), so
+No framework, no database server, no build step. It is made for a single user,
+who signs in with a password or a passkey: only the images are publicly reachable (hotlinks), so
 they can be pasted into forums and other sites. If you want, an album can be
 shared with a link and an image can have its own page.
 
@@ -45,8 +45,10 @@ bash bench/run.sh --sample --serve
 | Path | Role |
 |---|---|
 | `index.php` | the gallery: contact sheet grid, albums (with overview and covers), tags, search, lightbox, upload (several files, paste, drag and drop) |
-| `admin/index.php` | the panel: worksheet grid with a side card, actions on several images and usage of each one, albums (description, cover, order, rename/merge, sharing), tags, expiring links, dashboard, tools, trash; warns before deleting an image that is still in use |
+| `admin/index.php` | the panel: worksheet grid with a side card, actions on several images and usage of each one, albums (description, cover, order, rename/merge, sharing), tags, expiring links, dashboard, tools, access, trash; warns before deleting an image that is still in use |
 | `admin/tools.php` | ready-made configurations, each with its own token: ShareX (`.sxcu`) and a script for Flameshot |
+| `admin/passkey.php` | adds a passkey, after confirming the password |
+| `entra.php` / `password.php` | entry page with passkey sign-in; sign-in with the password only |
 | `upload.php` / `api/upload.php` | upload from the form (session + CSRF) and through the API (token in a header); hidden data removed, duplicates recognised |
 | `api/images.php` / `api/image.php` | JSON API: list and search; details, editing, trash, restore, expiring links |
 | `api/telegram.php` | Telegram bot webhook: a photo sent to the bot comes back as a link |
@@ -61,6 +63,7 @@ bash bench/run.sh --sample --serve
 | `_panel.php` | the panel worksheet: tiles, side card, JSON replies to actions |
 | `_editor.php` | the card's editor: cropping and covered areas |
 | `_public.php` | album links, passwords, ZIP, public pages |
+| `_access.php` | passkeys, sessions and the access log |
 | `_api.php` / `_telegram.php` | tokens with permissions and the API's JSON; Telegram bot (webhook, pairing with a code) |
 | `stats_update.php` | nightly job (cron): reads the Apache access logs and updates usage statistics in `stats/stats.db` |
 | `check_files.php` | nightly check (cron): are the originals still the ones uploaded? Recovers damaged ones from a backup |
@@ -196,6 +199,20 @@ one is lost you revoke that one, and the others keep working.
 - `API_TOKEN` in `secret.php` still works, with every permission. The panel shows
   when it was last used: once nobody uses it any more, it can be emptied.
 
+**Signing in with a passkey.** The panel's *Accessi* (access) view adds a
+passkey: from then on you sign in with the fingerprint, face or PIN of your
+device, and an entry page replaces the browser's password window.
+
+- The password stays valid as a fallback: whoever knows it still gets in.
+- Adding a passkey requires the password. Someone who stole an open session could
+  not create another way in.
+- A session lasts 30 days. You close it from the panel, alone or with all the
+  others; removing a passkey also closes its sessions.
+- A passkey only works for the domain where it was created, and only over HTTPS.
+- The log keeps sign-ins, failed attempts and changes for 180 days, with IP
+  address and browser. Whoever sends the password directly is only in Apache's
+  logs.
+
 **Where they are mentioned.** Statistics only know who has looked at an image
 recently. `find_refs.php` instead reads the texts of a site, Markdown sources or
 HTML pages, and records which pages contain it, drafts included. The card lists
@@ -251,10 +268,15 @@ installing it. You need PHP with the extensions listed under
 
 ## Security
 
-- The whole app sits behind **HTTP Basic Auth**; only `i.php` (and the routes
+- The whole app sits behind **Apache**, which asks for the password (Basic Auth)
+  or a session opened with a passkey; only `i.php` (and the routes
   `/i/` and `/t/`) stay public for hotlinking, see `deploy/gallery.conf.sample`.
   Also public are `/a/TOKEN` (shared albums, 22 random characters) and `/p/CODE`
   (only for images whose page is turned on).
+- **Passkey sessions**: a random 256-bit cookie, `HttpOnly` and `SameSite`. Apache
+  checks that the session exists (an empty file named after the cookie's hash,
+  next to the database), the app that it has not expired or been revoked. Only
+  `entra.php` is public; `password.php` accepts nothing but the password.
 - **CSRF** protection on uploads and admin actions; **CSP**/`X-Frame-Options`/
   `nosniff` on the application pages; `uploads/` and `thumbs/` do not execute PHP.
 - MIME type validated with `finfo` (jpeg/png/gif/webp allowlist, no SVG); random
@@ -352,6 +374,13 @@ The database adapts by itself at the first request. Versions have a number,
 [changelog](CHANGELOG.md) (in Italian) says what. Before updating it is wise to
 copy the database and `uploads/`.
 
+**To use passkeys, from a version earlier than 1.1.0:** make `config.php` again
+(`sudo cp config.sample.php config.php`: the secrets are in `secret.php`) and
+install the new Apache configuration with
+`sudo bash apply_root_tasks.sh --yes --host your-domain.tld`. Without this you
+keep signing in with the password. The previous configuration stays next to it as
+`gallery.conf.bak.DATE`: to go back, restore it and reload Apache.
+
 **From a version earlier than 2026-12-25 (10):** shared albums and image
 pages need the new Apache configuration. Just run
 `sudo bash apply_root_tasks.sh --yes --host your-domain.tld` again; until then,
@@ -359,7 +388,7 @@ whoever opens those links is asked for the password, and the panel says so.
 
 ## Requirements
 
-PHP 8.1+ with `pdo_sqlite`, `gd`, `fileinfo`; Apache with `mod_rewrite` and
+PHP 8.1+ with `pdo_sqlite`, `gd`, `fileinfo`, `openssl`; Apache with `mod_rewrite` and
 `mod_headers`; SQLite built with FTS5 (optional: without it, search falls back to
 `LIKE`).
 

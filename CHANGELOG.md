@@ -4,6 +4,31 @@ Dalla 1.0.0 le versioni hanno un numero, `X.Y.Z`: cambia **X** quando per
 aggiornare bisogna fare qualcosa a mano, **Y** quando arrivano novità, **Z**
 quando ci sono solo correzioni. Prima le voci portavano la data.
 
+## 1.1.0 — 2026-12-25 — Accesso con passkey
+
+**Novità.** Si può entrare con l'impronta, il volto o il PIN del dispositivo,
+accanto alla password. Nel pannello, la nuova vista Accessi aggiunge e toglie le
+passkey, mostra le sessioni aperte (30 giorni, si chiudono una per una o tutte) e
+un registro di 180 giorni. Con almeno una passkey, al posto della finestra del
+browser compare una pagina d'ingresso con i due modi di entrare.
+
+**Come funziona.** La porta resta di Apache, che accetta la password oppure una
+sessione aperta da una passkey; scadenza e revoca le ricontrolla l'app. Per
+aggiungere una passkey serve la password: una sessione rubata non basta. Nessuna
+libreria: la firma la verifica `openssl`.
+
+**Sicurezza.** `current_user()` si fida solo del nome che Apache ha verificato
+(`REMOTE_USER`), non più di quello mandato dal browser.
+
+**Da fare all'aggiornamento.** Nulla per continuare con la sola password. Per
+usare le passkey: rifare `config.php` da `config.sample.php` e rilanciare
+`sudo bash apply_root_tasks.sh --yes --host tuo-dominio.tld`. Per tornare
+indietro basta rimettere la conf di Apache salvata dallo script.
+
+**Schema.** v9: `passkeys`, `access_sessions`, `access_log`.
+
+**Banco.** 662 prove, 661 sull'archivio di esempio.
+
 ## 1.0.0 — 2026-12-25 — Prima versione numerata
 
 Raccoglie tutto ciò che c'è nelle voci qui sotto.
