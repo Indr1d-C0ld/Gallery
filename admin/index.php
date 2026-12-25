@@ -8,6 +8,7 @@ require_once __DIR__ . "/../_api.php";
 require_once __DIR__ . "/../_telegram.php";
 require_once __DIR__ . "/../_ingest.php";
 require_once __DIR__ . "/../_panel.php";
+require_once __DIR__ . "/../_editor.php";
 
 require_login();
 csrf_token();
@@ -103,6 +104,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         . ($res['resized'] ? " · misure diverse da prima: dove è incollata con larghezza e altezza fisse può apparire deformata" : ''));
       else flash("Non sostituita: " . $res['error'], false);
     }
+    back($keep, '#img-' . rawurlencode($short));
+
+  } elseif ($act === 'edit') {                    // ritaglio e zone coperte, stesso link
+    $res = edit_image($short, post_str('v'), post_str('crop'), post_str('cover'), post_str('keep') === '1');
+    if ($res['ok']) {
+      $what = array_filter([$res['cropped'] ? 'ritagliata' : '', $res['covered'] ? ($res['covered'] === 1 ? '1 zona coperta' : "{$res['covered']} zone coperte") : '']);
+      flash("Modificata: $short, il link è lo stesso · " . implode(', ', $what) . match ($res['original']) {
+        'kept'    => ' · originale conservato ' . TRASH_DAYS . ' giorni',
+        'dropped' => ' · originale eliminato',
+        default   => " · ATTENZIONE: l'originale è ancora conservato, usa «Elimina la precedente»",
+      } . ($res['resized'] ? ' · misure diverse da prima: dove è incollata con larghezza e altezza fisse può apparire deformata' : ''));
+    } else flash("Non modificata: " . $res['error'], false);
     back($keep, '#img-' . rawurlencode($short));
 
   } elseif ($act === 'version_restore') {
@@ -895,7 +908,7 @@ document.addEventListener('DOMContentLoaded', function () {
   setOp();
 });
 </script>
-<?php if ($view === '') panel_script(); ?>
+<?php if ($view === '') { panel_script(); editor_dialog(); } ?>
 
 <?php
 if ($view === '' || $view === 'cestino') {

@@ -17,9 +17,9 @@ Options -Indexes -MultiViews
 <FilesMatch "\.(db|db-wal|db-shm|sqlite|sql|md|log|bak|sh)$">
   Require all denied
 </FilesMatch>
-<FilesMatch "^(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|config)\.php$">
+<FilesMatch "^(secret|_theme|_images|_migrations|_archive|_stats|_ingest|_api|_telegram|_panel|_editor|config)\.php$">
   # config.php e i file che iniziano con _ (_theme, _images, _migrations,
-  # _archive, _stats, _ingest, _api, _telegram, _panel) sono include:
+  # _archive, _stats, _ingest, _api, _telegram, _panel, _editor) sono include:
   # nessun output utile se aperti, secret.php contiene i segreti.
   # Meglio negarli comunque.
   Require all denied

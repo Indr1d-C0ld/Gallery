@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-25 (9) — Ritaglio e zone coperte
+
+**Editor.** Dalla scheda si ritaglia un'immagine o se ne coprono delle zone, con
+mouse, dito o tastiera; il risultato la sostituisce allo stesso link. Le zone
+coperte diventano nero pieno nei pixel del file, sul server.
+
+**Originale.** Con zone coperte si elimina subito, dopo una conferma; con il solo
+ritaglio resta 30 giorni. Si può scegliere diversamente.
+
+**Formati.** PNG e WebP senza perdita restano tali, il profilo colore RGB si
+conserva, le GIF ferme diventano PNG, le animate si rifiutano.
+
+**Banco.** 473 prove. Nessuna migrazione.
+
 ## 2026-12-25 (8) — Pannello a griglia con scheda laterale, sostituzione a link invariato
 
 **Foglio di lavoro.** La tabella diventa una griglia; ogni immagine si apre in

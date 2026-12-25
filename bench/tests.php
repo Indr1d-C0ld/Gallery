@@ -1724,6 +1724,108 @@ group('Pannello: griglia, scheda, sostituzione a link invariato', function () us
 });
 
 /* ======================================================================= */
+group('Pannello: ritaglio e zone coperte', function () use ($C, $WWW, $TMP) {
+  $adm = '/gallery/admin/index.php';
+  $v   = fn(string $s) => image_version(row($s)['filename']);
+  $edit = fn(string $s, array $f) => browser_post_json($adm, ['csrf' => csrf(), 'act' => 'edit', 'short' => $s, 'v' => $v($s)] + $f);
+  $up  = function (string $name, string $bin, string $mime) use ($TMP): string {
+    file_put_contents("$TMP/$name", $bin);
+    [, $j] = upload_json("$TMP/$name", $mime, ['folder' => 'Editor', 'title' => $name, 'alt' => 'prova']);
+    return $j['id'] ?? '';
+  };
+  $enc = function ($im, string $fn, ...$a): string { ob_start(); $fn($im, null, ...$a); return ob_get_clean(); };
+  $now = fn(string $s) => req('GET', "/gallery/i/$s")['body'];
+  $px  = function ($im, int $x, int $y): array { $c = imagecolorsforindex($im, imagecolorat($im, $x, $y)); return [$c['red'], $c['green'], $c['blue'], $c['alpha']]; };
+  // a riquadri: ogni 10 pixel un colore diverso, con un angolo trasparente
+  $tiles = function (int $w, int $h): GdImage {
+    $im = imagecreatetruecolor($w, $h); imagealphablending($im, false); imagesavealpha($im, true); mt_srand(7);
+    for ($y = 0; $y < $h; $y += 10) for ($x = 0; $x < $w; $x += 10)
+      imagefilledrectangle($im, $x, $y, $x + 9, $y + 9, imagecolorallocatealpha($im, mt_rand(60, 255), mt_rand(60, 255), mt_rand(60, 255), $x < 20 && $y < 20 ? 100 : 0));
+    return $im;
+  };
+
+  // --- PNG: pixel esatti
+  $o = $tiles(300, 200); $P = $up('ed.png', $enc($o, 'imagepng'), 'image/png'); $before = row($P); $old = $now($P);
+  $r = $edit($P, ['cover' => '40,30,50,20;100,100,1,1']); $a = row($P);
+  $n = imagecreatefromstring($now($P));
+  check('copri: 200, stesso link, due zone', ($r['json']['ok'] ?? null) === true && str_contains($r['json']['message'], '2 zone coperte') && str_contains($r['json']['message'], 'originale eliminato'), substr($r['body'], 0, 300));
+  $bad = 0;
+  for ($y = 0; $y < 200; $y++) for ($x = 0; $x < 300; $x++) {
+    $in = ($x >= 40 && $x < 90 && $y >= 30 && $y < 50) || ($x === 100 && $y === 100);
+    if ($px($n, $x, $y) !== ($in ? [0, 0, 0, 0] : $px($o, $x, $y))) $bad++;
+  }
+  check('  PNG: nero pieno dentro, tutto identico fuori, trasparenza compresa', $bad === 0, "$bad pixel");
+  check('  l\'originale non e\' piu\' sul disco, ne\' miniature ne\' riga', !is_file("$WWW/uploads/{$before['filename']}") && !is_file("$WWW/thumbs/{$before['filename']}") && !glob("$WWW/thumbs/{$before['filename']}.w*")
+    && !q1("SELECT 1 FROM image_previous WHERE image_id=?", [$a['id']]) && !str_contains($r['json']['sheet'], 'Versione precedente'));
+  check('  titolo, testo, album e data restano', [$a['title'], $a['alt'], $a['folder'], $a['created_at']] === [$before['title'], $before['alt'], $before['folder'], $before['created_at']]);
+  check('  la miniatura e\' quella nuova', $px(imagecreatefromstring(req('GET', "/gallery/t/$P")['body']), 60, 40)[0] < 20);
+  $all = ''; foreach (array_merge(glob("$WWW/uploads/*"), glob("$WWW/thumbs/*")) as $f) if (is_file($f) && hash_file('sha256', $f) === $before['sha256']) $all .= $f;
+  check('  nessuna copia dell\'originale in uploads o thumbs', $all === '', $all);
+
+  // --- ritaglio
+  $r = $edit($P, ['crop' => '10,20,120,90', 'keep' => '1']); $n = imagecreatefromstring($now($P)); $c = row($P);
+  check('ritaglia: misure, contenuto, originale conservato', [imagesx($n), imagesy($n), (int) $c['width'], (int) $c['height']] === [120, 90, 120, 90] && $px($n, 0, 0) === $px($o, 10, 20) && $px($n, 119, 89) === $px($o, 129, 109)
+    && $px($n, 30, 10) === [0, 0, 0, 0] && str_contains($r['json']['message'], 'conservato 30 giorni') && str_contains($r['json']['sheet'], 'Versione precedente'), $r['json']['message'] ?? '');
+  check('  si rimette', ($_ = browser_post_json($adm, ['csrf' => csrf(), 'act' => 'version_restore', 'short' => $P]))['json']['ok'] === true && row($P)['filename'] === $a['filename']);
+  $r = $edit($P, ['crop' => '100,50,100,100', 'cover' => '150,100,500,500']); $n = imagecreatefromstring($now($P));
+  check('insieme: prima copre, poi ritaglia; il riquadro che esce dai bordi si taglia', imagesx($n) === 100 && $px($n, 49, 49) === $px($o, 149, 99) && $px($n, 50, 50) === [0, 0, 0, 0] && $px($n, 99, 99) === [0, 0, 0, 0]);
+  check('  la precedente gia\' conservata e\' sparita con l\'originale', count(glob("$WWW/uploads/$P.*")) === 1, json_encode(glob("$WWW/uploads/$P.*")));
+
+  // --- richieste sbagliate
+  $f = row($P)['filename'];
+  foreach (['nessuna modifica' => [], 'ritaglio intero' => ['crop' => '0,0,100,100'], 'forma sbagliata' => ['cover' => '1,2,3'], 'testo' => ['cover' => 'a,b,c,d'],
+            'due ritagli' => ['crop' => '0,0,5,5;1,1,5,5'], 'fuori dall\'immagine' => ['cover' => '500,500,10,10'], 'larghezza zero' => ['cover' => '5,5,0,10'],
+            'troppi riquadri' => ['cover' => implode(';', array_fill(0, 501, '1,1,1,1'))], 'versione vecchia' => ['v' => '1', 'cover' => '1,1,5,5']] as $what => $q) {
+    $r = browser_post_json($adm, $q + ['csrf' => csrf(), 'act' => 'edit', 'short' => $P, 'v' => $v($P)]);
+    check("rifiutata, nulla cambia: $what", $r['code'] === 422 && ($r['json']['ok'] ?? null) === false && str_contains($r['json']['message'], 'Non modificata') && row($P)['filename'] === $f, substr($r['body'], 0, 200));
+  }
+  check('CSRF errato: 419', browser_post_json($adm, ['csrf' => 'x', 'act' => 'edit', 'short' => $P, 'v' => $v($P), 'cover' => '1,1,5,5'])['code'] === 419 && row($P)['filename'] === $f);
+  check('codice inesistente: ok=false', ($_ = browser_post_json($adm, ['csrf' => csrf(), 'act' => 'edit', 'short' => 'nonesiste', 'v' => '1', 'cover' => '1,1,5,5']))['json']['ok'] === false);
+
+  // --- JPEG coricato: le coordinate sono quelle dell'immagine come si vede
+  $im = imagecreatetruecolor(400, 200); imagefill($im, 0, 0, 0xFFFFFF);
+  $j = $enc($im, 'imagejpeg', 95); $ex = "Exif\0\0" . fx_tiff(6, false);
+  $J = $up('cor.jpg', "\xFF\xD8\xFF\xE1" . pack('n', strlen($ex) + 2) . $ex . substr($j, 2), 'image/jpeg');
+  check('JPEG ruotato: in archivio 200×400', [(int) row($J)['width'], (int) row($J)['height']] === [200, 400]);
+  $edit($J, ['cover' => '0,0,60,80']); $n = imagecreatefromstring($now($J));
+  check('  coperto in alto a sinistra di cio\' che si vede, orientamento nei pixel', [imagesx($n), imagesy($n)] === [200, 400] && max($px($n, 20, 20)) < 12 && min($px($n, 190, 20)[0], $px($n, 20, 390)[0], $px($n, 190, 390)[0]) > 243
+    && image_orientation("$WWW/uploads/" . row($J)['filename'], 'image/jpeg') === 1);
+
+  // --- profilo colore, formati
+  $icc = str_repeat("\0", 16) . 'RGB XYZ ' . str_repeat("\7", 200); $cmyk = substr_replace($icc, 'CMYK', 16, 4);
+  $seg = fn(string $i) => "\xFF\xE2" . pack('n', strlen($i) + 16) . "ICC_PROFILE\0\1\1" . $i;
+  $jpg = $enc($im, 'imagejpeg', 90);
+  $K = $up('icc.jpg', substr($jpg, 0, 20) . $seg($icc) . substr($jpg, 20), 'image/jpeg'); $edit($K, ['cover' => '1,1,50,50']);
+  check('JPEG: profilo colore conservato', str_contains($now($K), $icc) && row($K)['mime'] === 'image/jpeg' && imagecreatefromstring($now($K)) !== false);
+  check('  un profilo non RGB non si copia', carry_profile(substr($jpg, 0, 20) . $seg($cmyk) . substr($jpg, 20), $jpg, 'image/jpeg') === $jpg);
+  $chunk = fn(string $t, string $d) => pack('N', strlen($d)) . $t . $d . pack('N', crc32($t . $d));
+  $png = $enc($tiles(80, 60), 'imagepng'); $ic = $chunk('iCCP', "x\0\0" . gzcompress($icc));
+  $K = $up('icc.png', substr($png, 0, 33) . $ic . substr($png, 33), 'image/png'); $edit($K, ['crop' => '5,5,40,40']);
+  check('PNG: profilo colore conservato, file valido', str_contains($now($K), $ic) && fx_png_crc_ok($now($K)) && imagesx(imagecreatefromstring($now($K))) === 40);
+  foreach (['senza perdita' => IMG_WEBP_LOSSLESS, 'con perdita' => 80] as $what => $qual) {
+    $w = $enc($tiles(80, 60), 'imagewebp', $qual); $gen = carry_profile('RIFF____WEBPICCP' . pack('V', strlen($icc)) . $icc, $w, 'image/webp');
+    $K = $up("icc$qual.webp", $gen, 'image/webp'); $edit($K, ['cover' => '30,30,20,20']); $b = $now($K); $n = @imagecreatefromstring($b);
+    check("WebP $what: resta tale, con profilo e trasparenza", $n && row($K)['mime'] === 'image/webp' && str_contains($b, $icc) && (str_contains($b, 'VP8L') === ($qual === IMG_WEBP_LOSSLESS)) && max(array_slice($px($n, 40, 40), 0, 3)) < 8 && $px($n, 5, 5)[3] > 60, $K);
+  }
+  $g = imagecreatetruecolor(60, 40); imagefilledrectangle($g, 0, 0, 30, 40, 0xFF0000); imagetruecolortopalette($g, false, 16); $gif = $enc($g, 'imagegif');
+  $K = $up('ferma.gif', $gif, 'image/gif'); $edit($K, ['cover' => '0,0,10,10']);
+  check('GIF ferma: diventa PNG, stesso link', row($K)['mime'] === 'image/png' && $px(imagecreatefromstring($now($K)), 5, 5) === [0, 0, 0, 0] && $px(imagecreatefromstring($now($K)), 20, 20) === [255, 0, 0, 0]);
+  $hl = 13 + (3 << ((ord($gif[10]) & 7) + 1)); $fr = "\x21\xF9\x04\x00\x05\x00\x00\x00" . substr($gif, strpos($gif, "\x2C", $hl), -1);
+  $K = $up('mossa.gif', 'GIF89a' . substr($gif, 6, $hl - 6) . $fr . $fr . ';', 'image/gif'); $f = row($K)['filename'] ?? ''; $r = $edit($K, ['cover' => '0,0,10,10']);
+  check('GIF animata: rifiutata, nulla cambia', $f !== '' && ($r['json']['ok'] ?? null) === false && str_contains($r['json']['message'], 'animazione') && row($K)['filename'] === $f, $r['body']);
+
+  // --- privata, cestino, pagina
+  $K = $up('priv.png', $enc($tiles(90, 70), 'imagepng'), 'image/png'); browser_post_json($adm, ['csrf' => csrf(), 'act' => 'private', 'short' => $K, 'on' => '1', 'in_use_ok' => '1']);
+  $edit($K, ['cover' => '0,0,10,10']);
+  check('privata: si modifica e resta privata', (int) row($K)['private'] === 1 && image_rev(row($K)['filename']) > 0 && req('GET', "/gallery/i/$K")['code'] === 404);
+  browser_post_json($adm, ['csrf' => csrf(), 'act' => 'delete', 'short' => $K]);
+  check('nel cestino non si modifica', ($edit($K, ['cover' => '0,0,5,5'])['json']['ok'] ?? null) === false);
+  $h = browser_get("$adm?scheda=$P")['body'];
+  check('pagina: pulsante nella scheda, una sola finestra dell\'editor', substr_count($h, '<dialog') === 1 && str_contains($h, "data-edit=\"$P\"") && !str_contains(browser_get("$adm?v=link")['body'], '<dialog'));
+  check('nessun file temporaneo', !glob("$C[bench]/tmp/gal*") && !glob("$WWW/thumbs/*.tmp-*"), json_encode(glob("$C[bench]/tmp/*")));
+});
+
+/* ======================================================================= */
 group('Log degli errori PHP', function () use (&$live_shorts, &$first, &$uploaded, &$n_img, &$copy_migrated, $C, $WWW, $TMP, $EXPECT) {
   $log = log_since(0);
   // il file oltre post_max_size lo mandano apposta le prove del pannello

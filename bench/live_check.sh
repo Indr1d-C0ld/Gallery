@@ -216,7 +216,7 @@ for p in /gallery/secret.php /gallery/config.php /gallery/_migrations.php /galle
          /gallery/schema.sql /gallery/CHANGES.md /gallery/.htaccess /gallery/apply_root_tasks.sh \
          /gallery/bench/run.sh /gallery/bench/tests.php /gallery/uploads/ /gallery/thumbs/ \
          /gallery/_stats.php /gallery/stats/ /gallery/stats/stats.db /gallery/stats/update.log \
-         /gallery/_api.php /gallery/_ingest.php /gallery/_telegram.php /gallery/_panel.php; do
+         /gallery/_api.php /gallery/_ingest.php /gallery/_telegram.php /gallery/_panel.php /gallery/_editor.php; do
   body="$("${CURL[@]}" -w '\n%{http_code}' "https://$HOST$p" 2>/dev/null)"; c="${body##*$'\n'}"
   if [[ "$c" =~ ^(401|403|404)$ ]] && ! grep -qE '<\?php|API_TOKEN|DB_PATH' <<< "$body"; then ok "$p -> $c"
   else err "$p -> $c (atteso 401/403/404 senza contenuto)"; fi

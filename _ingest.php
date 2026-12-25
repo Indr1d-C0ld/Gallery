@@ -167,13 +167,15 @@ function ingest_image(string $path, array $opt = []): array {
  * Codice, link, titolo, album ed etichette restano; cambia il nome del file
  * (vedi image_rev). La versione di prima si conserva per TRASH_DAYS giorni in
  * image_previous, una sola per immagine, e si puo' rimettere al suo posto.
+ * $expect: nome del file su cui si basa il nuovo; se e' cambiato si rifiuta.
  * ------------------------------------------------------------------------- */
-function replace_image(string $short, string $path, bool $uploaded = true): array {
+function replace_image(string $short, string $path, bool $uploaded = true, ?string $expect = null): array {
   global $USE_THUMBS;
   $q = db()->prepare("SELECT * FROM images WHERE short=? AND deleted_at IS NULL");
   $q->execute([$short]);
   $cur = $q->fetch();
   if (!$cur) return ingest_fail(404, "immagine non trovata, o nel cestino");
+  if ($expect !== null && $cur['filename'] !== $expect) return ingest_fail(409, "l'immagine è cambiata nel frattempo: riapri la scheda");
 
   $p = prepare_image($path);
   if (!$p['ok']) return $p;
@@ -198,4 +200,68 @@ function replace_image(string $short, string $path, bool $uploaded = true): arra
   if ($old !== null) remove_files($old);               // la versione ancora precedente
   return ['ok' => true, 'row' => $new + $cur,
           'resized' => (int) $cur['width'] !== $p['width'] || (int) $cur['height'] !== $p['height']] + $p['done'];
+}
+
+/* "x,y,larghezza,altezza" separati da ";" -> rettangoli dentro l'immagine
+ * ($w × $h); null se la forma e' sbagliata. Quelli fuori si scartano. */
+function parse_rects(string $s, int $w, int $h, int $max): ?array {
+  if ($s === '') return [];
+  $parts = explode(';', $s);
+  if (count($parts) > $max) return null;
+  $out = [];
+  foreach ($parts as $p) {
+    if (!preg_match('~^(-?\d{1,6}),(-?\d{1,6}),(\d{1,6}),(\d{1,6})$~', $p, $m)) return null;
+    $x1 = max(0, (int) $m[1]); $y1 = max(0, (int) $m[2]);
+    $x2 = min($w, (int) $m[1] + (int) $m[3]); $y2 = min($h, (int) $m[2] + (int) $m[4]);
+    if ($x2 > $x1 && $y2 > $y1) $out[] = [$x1, $y1, $x2 - $x1, $y2 - $y1];
+  }
+  return $out;
+}
+
+/* ---------------------------------------------------------------------------
+ * Ritaglia e copre zone di un'immagine; il risultato la sostituisce, allo
+ * stesso link. $version: image_version() di quella vista nell'editor, le cui
+ * coordinate non valgono per un'altra. Senza $keep l'originale si elimina
+ * subito, invece di restare 30 giorni fra le versioni precedenti.
+ * ------------------------------------------------------------------------- */
+function edit_image(string $short, string $version, string $crop, string $covers, bool $keep): array {
+  $q = db()->prepare("SELECT * FROM images WHERE short=? AND deleted_at IS NULL");
+  $q->execute([$short]);
+  $cur = $q->fetch();
+  if (!$cur) return ingest_fail(404, "immagine non trovata, o nel cestino");
+  if ($version !== image_version($cur['filename'])) return ingest_fail(409, "l'immagine è cambiata nel frattempo: riapri la scheda");
+  $src = upload_path($cur['filename']);
+  $bin = (string) @file_get_contents($src);
+  $gi  = @getimagesizefromstring($bin);
+  if (!$gi) return ingest_fail(500, "originale non leggibile");
+  if (is_animated($bin, $cur['mime'])) return ingest_fail(415, "è un'animazione: si perderebbero tutti i fotogrammi tranne uno");
+  [$w, $h] = orientation_of($bin, $cur['mime']) >= 5 ? [$gi[1], $gi[0]] : [$gi[0], $gi[1]];
+  unset($bin);
+
+  $c = parse_rects($crop, $w, $h, 1); $z = parse_rects($covers, $w, $h, 500);
+  if ($c === null || $z === null) return ingest_fail(400, "riquadri non validi");
+  if ($crop !== '' && !$c || $covers !== '' && !$z) return ingest_fail(400, "riquadri fuori dall'immagine");
+  $c = $c[0] ?? null;
+  if ($c === [0, 0, $w, $h]) $c = null;
+  if (!$c && !$z) return ingest_fail(400, "nessuna modifica");
+
+  $tmp = tempnam(sys_get_temp_dir(), 'gal');
+  try {
+    if (!$tmp || !render_edit($src, $tmp, $cur['mime'], $c, $z)) return ingest_fail(500, "modifica non riuscita (dettagli nel log degli errori)");
+    clearstatcache();
+    $res = replace_image($short, $tmp, false, $cur['filename']);
+  } finally {
+    if ($tmp) @unlink($tmp);
+  }
+  if (!$res['ok']) return $res;
+  $original = 'kept';
+  if (!$keep) {
+    try {
+      $original = drop_previous($short) ? 'dropped' : 'error';
+    } catch (Throwable $e) {
+      error_log("gallery: originale di $short non eliminato — " . $e->getMessage());
+      $original = 'error';
+    }
+  }
+  return $res + ['covered' => count($z), 'cropped' => $c !== null, 'original' => $original];
 }

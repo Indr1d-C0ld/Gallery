@@ -504,6 +504,127 @@ function reencode_plain(string $path, string $mime): bool {
 }
 
 /* ---------------------------------------------------------------------------
+ * Ritaglio e zone coperte.
+ * ------------------------------------------------------------------------- */
+
+/* Piu' fotogrammi: GD ne terrebbe uno solo. */
+function is_animated(string $bin, string $mime): bool {
+  return match ($mime) {
+    'image/gif'  => preg_match_all('~\x21\xF9\x04.{4}\x00[\x2C\x21]~s', $bin) > 1,
+    'image/png'  => ($p = strpos($bin, 'acTL')) !== false && $p < (int) strpos($bin, 'IDAT'),
+    'image/webp' => substr($bin, 12, 4) === 'VP8X' && (ord($bin[20]) & 0x02) !== 0,
+    default      => false,
+  };
+}
+
+/* Chunk di un WebP: [tipo, dati]. */
+function webp_chunks(string $b): array {
+  $out = []; $p = 12; $n = strlen($b);
+  while ($p + 8 <= $n) {
+    $len = unpack('V', substr($b, $p + 4, 4))[1];
+    $out[] = [substr($b, $p, 4), substr($b, $p + 8, $len)];
+    $p += 8 + $len + ($len & 1);
+  }
+  return $out;
+}
+
+/* Riporta nel file risalvato da GD ($new) il profilo colore dell'originale
+ * ($old, stesso formato): GD lo perde, e le schermate di uno schermo ad ampia
+ * gamma cambierebbero tinta. Solo profili RGB, come i pixel che scrive GD. */
+function carry_profile(string $old, string $new, string $mime): string {
+  $rgb = fn(string $icc): bool => substr($icc, 16, 4) === 'RGB ';
+  if ($mime === 'image/jpeg') {
+    $segs = ''; $p = 2; $n = strlen($old); $first = true;
+    while ($p + 4 <= $n && $old[$p] === "\xFF") {
+      $m = ord($old[$p + 1]);
+      if ($m === 0xFF) { $p++; continue; }
+      if ($m === 0xDA || $m === 0xD9) break;
+      $len = unpack('n', substr($old, $p + 2, 2))[1];
+      if ($m === 0xE2 && substr($old, $p + 4, 12) === "ICC_PROFILE\0") {
+        if ($first && !$rgb(substr($old, $p + 18, 20))) return $new;
+        $first = false; $segs .= substr($old, $p, 2 + $len);
+      }
+      $p += 2 + $len;
+    }
+    if ($segs === '') return $new;
+    $at = substr($new, 2, 2) === "\xFF\xE0" ? 4 + unpack('n', substr($new, 4, 2))[1] : 2;    // dopo JFIF
+    return substr($new, 0, $at) . $segs . substr($new, $at);
+  }
+  if ($mime === 'image/png') {
+    $keep = ''; $p = 8; $n = strlen($old);
+    while ($p + 12 <= $n) {
+      $len = unpack('N', substr($old, $p, 4))[1]; $type = substr($old, $p + 4, 4);
+      if ($type === 'IDAT' || $type === 'PLTE') break;
+      if ($type === 'iCCP') {
+        $d = substr($old, $p + 8, $len); $z = strpos($d, "\0");
+        if ($z === false || !$rgb((string) @gzuncompress(substr($d, $z + 2)))) return $new;
+      }
+      if (in_array($type, ['iCCP', 'sRGB', 'gAMA', 'cHRM', 'cICP'], true)) $keep .= substr($old, $p, 12 + $len);
+      $p += 12 + $len;
+    }
+    return substr($new, 0, 33) . $keep . substr($new, 33);                                     // dopo IHDR
+  }
+  if ($mime === 'image/webp') {
+    $icc = null;
+    foreach (webp_chunks($old) as [$t, $d]) if ($t === 'ICCP') $icc = $d;
+    if ($icc === null || !$rgb($icc)) return $new;
+    $gi = getimagesizefromstring($new); $flags = 0x20; $rest = '';
+    foreach (webp_chunks($new) as [$t, $d]) {
+      if ($t === 'VP8X') { $flags |= ord($d[0]); continue; }
+      if ($t === 'ALPH' || ($t === 'VP8L' && ord($d[4]) & 0x10)) $flags |= 0x10;
+      $rest .= $t . pack('V', strlen($d)) . $d . (strlen($d) & 1 ? "\0" : '');
+    }
+    $x = pack('V', $flags) . substr(pack('V', $gi[0] - 1), 0, 3) . substr(pack('V', $gi[1] - 1), 0, 3);
+    $body = 'WEBPVP8X' . pack('V', 10) . $x . 'ICCP' . pack('V', strlen($icc)) . $icc . (strlen($icc) & 1 ? "\0" : '') . $rest;
+    return 'RIFF' . pack('V', strlen($body)) . $body;
+  }
+  return $new;
+}
+
+/* Copre di nero pieno le zone $covers e poi ritaglia $crop ([x, y, larghezza,
+ * altezza], in pixel dell'immagine come si vede). I pixel coperti si perdono
+ * davvero: il file nuovo nasce da quelli neri, quindi niente sfocature o
+ * quadrettature, da cui un testo si puo' ricostruire. Orientamento applicato
+ * ai pixel. PNG e WebP senza perdita restano tali; le GIF diventano PNG. */
+function render_edit(string $src, string $dst, string $mime, ?array $crop, array $covers): bool {
+  return gd_job('modifica di ' . basename($src), function () use ($src, $dst, $mime, $crop, $covers) {
+    global $MAX_PIXELS;
+    $gi = @getimagesize($src);
+    if (!is_array($gi) || $gi[0] * $gi[1] > $MAX_PIXELS) return false;
+    $bin = (string) @file_get_contents($src);
+    $img = @imagecreatefromstring($bin);
+    if (!$img) return false;
+    imagepalettetotruecolor($img);
+    $img = orient_gd($img, orientation_of($bin, $mime));
+    imagealphablending($img, false);
+    $black = imagecolorallocatealpha($img, 0, 0, 0, 0);
+    foreach ($covers as [$x, $y, $w, $h]) {
+      if (!imagefilledrectangle($img, $x, $y, $x + $w - 1, $y + $h - 1, $black)) return false;
+    }
+    if ($crop) {
+      [$x, $y, $w, $h] = $crop;
+      $cut = imagecreatetruecolor($w, $h);
+      imagealphablending($cut, false);
+      if (!imagecopy($cut, $img, 0, 0, $x, $y, $w, $h)) return false;
+      $img = $cut;
+    }
+    imagesavealpha($img, true);
+    $lossless = $mime === 'image/webp' && in_array('VP8L', array_column(webp_chunks($bin), 0), true);
+    $ok = match ($mime) {
+      'image/jpeg' => imagejpeg($img, $dst, 92),
+      'image/webp' => imagewebp($img, $dst, $lossless ? IMG_WEBP_LOSSLESS : 92),
+      default      => imagepng($img, $dst, 6),
+    };
+    unset($img, $cut);
+    if (!$ok) return false;
+    $new = (string) file_get_contents($dst);
+    $out = carry_profile($bin, $new, $mime);
+    if ($out !== $new && @getimagesizefromstring($out)) $ok = file_put_contents($dst, $out) === strlen($out);
+    return $ok;
+  });
+}
+
+/* ---------------------------------------------------------------------------
  * Versioni ridotte (?w=) e percorsi.
  * ------------------------------------------------------------------------- */
 

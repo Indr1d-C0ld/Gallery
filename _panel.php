@@ -150,6 +150,11 @@ function panel_sheet(array $r, array $ctx): string {
 
   <section><h3>Copia</h3><?= snippet_box($r, 'altri formati') ?></section>
 
+  <section data-edit-box hidden><h3>Ritaglia e copri</h3>
+    <div class="sc-row"><button type="button" class="ghost" data-edit="<?= $sh ?>" data-src="<?= h($full) ?>" data-v="<?= h((string) image_version((string) $r['filename'])) ?>">Apri l'editor</button>
+      <span class="note">Per nascondere una parte o tenerne solo una.</span></div>
+  </section>
+
   <section><h3>Sostituisci</h3>
     <form method="post" enctype="multipart/form-data" data-live><?= $act('replace') ?>
       <input type="file" name="img" accept="image/*" required aria-label="Nuova immagine al posto di <?= $sh ?>">
@@ -238,7 +243,7 @@ document.addEventListener('DOMContentLoaded', function () {
   /* Sul telefono la scheda copre la pagina: cio' che sta sotto non si raggiunge */
   function cover() {
     var on = narrow.matches && !box.hidden;
-    [].forEach.call(document.querySelectorAll('.wrap > *'), function (c) { if (c !== live && !c.contains(box)) c.inert = on; });
+    [].forEach.call(document.querySelectorAll('.wrap > *'), function (c) { if (c !== live && c.tagName !== 'DIALOG' && !c.contains(box)) c.inert = on; });
     [].forEach.call(ws.children, function (c) { if (c !== box) c.inert = on; });
     document.documentElement.classList.toggle('sheet-open', on);
   }
@@ -251,6 +256,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     var then = $('[data-then]', box); if (then) then.hidden = i < 0;
     var pos = $('[data-pos]', box); if (pos) pos.textContent = i < 0 ? '' : (i + 1) + ' / ' + list.length;
+    var ed = $('[data-edit-box]', box); if (ed) ed.hidden = !window.HTMLDialogElement;
     clean = metaState();
     if (window.gallerySnip) gallerySnip.render(box);
   }
@@ -353,6 +359,7 @@ document.addEventListener('DOMContentLoaded', function () {
     return send(data).then(function (j) {
       f.removeAttribute('data-sending'); b.forEach(function (x) { x.removeAttribute('aria-disabled'); });
       if (f.elements.in_use_ok) f.elements.in_use_ok.value = '0';
+      f.dispatchEvent(new CustomEvent('live-result', { detail: j }));
       if (j.hold) {                          // in uso, e la pagina non lo sapeva ancora
         if (!confirm('Ancora in uso:\n' + j.hold.map(function (x) { return '• ' + x; }).join('\n') + '\n\n' + j.button + '?')) return false;
         f.elements.in_use_ok.value = '1';
@@ -397,7 +404,7 @@ document.addEventListener('DOMContentLoaded', function () {
     else { e.preventDefault(); if (a.getAttribute('data-open') !== current()) leave(function () { open(a.getAttribute('data-open')); }); else if (!dirty()) close(); }
   });
   document.addEventListener('keydown', function (e) {
-    if (box.hidden || e.isComposing) return;
+    if (box.hidden || e.isComposing || e.defaultPrevented || $('dialog[open]')) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.closest && e.target.closest('form[data-meta]')) {
       e.preventDefault(); submit(metaForm(), neighbour(1) ? 'next' : null);

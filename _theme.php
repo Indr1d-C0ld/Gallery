@@ -369,6 +369,39 @@ ol.note{padding-left:20px;line-height:1.7}
   width:max-content;max-width:min(calc(100vw - 40px),620px);background:var(--ok-bg);color:var(--ink);border:1px solid var(--ok-line);border-radius:8px;padding:10px 14px;
   font-family:var(--mono);font-size:13px;box-shadow:var(--shadow)}
 .live.on{visibility:visible}
+
+/* ---- Editor: ritaglio e zone coperte ---- */
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ed{width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--paper);color:var(--ink)}
+.ed form{display:flex;flex-direction:column;height:100%;margin:0}
+.ed-bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 16px;background:var(--frame);border-bottom:1px solid var(--edge)}
+.ed-bar h2{font-size:17px;font-weight:600;margin:0 auto 0 0}
+.ed-foot{border:0;border-top:1px solid var(--edge)}
+.ed-foot .note{flex:1 1 220px;margin:0}
+.ed-foot .note.bad{color:var(--grease)}
+.ed-keep{display:flex;gap:6px;align-items:center;font-family:var(--mono);font-size:12px}
+.ed-group{display:inline-flex;gap:6px}
+.ed-tools{display:inline-flex;border:1px solid var(--ink);border-radius:6px;padding:0;margin:0;min-width:0}
+.ed-tools input{position:absolute;opacity:0;pointer-events:none}
+.ed-tools span{display:block;font-family:var(--mono);font-size:12px;padding:8px 12px;cursor:pointer;border-radius:5px}
+.ed-tools input:checked+span{background:var(--ink);color:var(--paper)}
+.ed-tools input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.ed-stage{flex:1;min-height:0;overflow:auto;display:flex;background:var(--well);padding:12px;overscroll-behavior:contain}
+.ed-stage:focus{outline:none}
+.ed-canvas{position:relative;margin:auto;flex:none;overflow:hidden;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
+.ed-canvas[data-tool=pan]{touch-action:auto;cursor:default}
+.ed-canvas img{display:block;width:100%;height:100%;pointer-events:none}
+.ed-box{position:absolute;cursor:move}
+.ed-cover{background:#000;outline:1px dashed rgba(255,255,255,.75);outline-offset:-1px}
+.ed-crop{box-shadow:0 0 0 9999px rgba(0,0,0,.6);outline:2px solid #fff}
+.ed-box:focus{outline:2px solid #4aa3ff;outline-offset:0;z-index:1}
+.ed-canvas[data-tool=crop] .ed-cover,.ed-canvas[data-tool=cover] .ed-crop,.ed-canvas[data-tool=pan] .ed-box{pointer-events:none}
+.ed-box i{position:absolute;width:12px;height:12px;background:#fff;border:2px solid #1f6fc4;border-radius:50%;opacity:0}
+.ed-box i::after{content:"";position:absolute;inset:-10px}
+.ed-box:focus i,.ed-box:hover i,.ed-canvas[data-tool=crop] .ed-crop i{opacity:1}
+.ed-box i[data-corner^=n]{top:-6px}.ed-box i[data-corner^=s]{bottom:-6px}
+.ed-box i[data-corner$=w]{left:-6px;cursor:nwse-resize}.ed-box i[data-corner$=e]{right:-6px;cursor:nesw-resize}
+.ed-box i[data-corner=sw]{cursor:nesw-resize}.ed-box i[data-corner=se]{cursor:nwse-resize}
 .live.bad{background:var(--frame);border-color:var(--grease)}
 @media (max-width:900px){
   .ws2.open{display:block}
@@ -398,6 +431,8 @@ ol.note{padding-left:20px;line-height:1.7}
   .chips.small .chip{padding:4px 9px;font-size:11px}
   textarea{font-size:16px}
   .pc>input[type=checkbox]{width:26px;height:26px}
+  .ed-bar{gap:8px;padding:10px 12px}
+  .ed-bar button{padding:10px 11px}
   .cap summary{display:inline-block;padding:6px 0}
   .lb button{padding:10px 15px}
   .lb .nav{width:52px}

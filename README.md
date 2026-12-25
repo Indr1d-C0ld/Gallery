@@ -24,8 +24,9 @@ raggiungibili (hotlink) per poterle incollare su forum/siti esterni.
 | `delete.php` | sposta nel cestino via chiave di cancellazione (capability, non richiede login) |
 | `_images.php` | pipeline unica delle immagini: miniature, versioni ridotte, orientamento EXIF, pulizia dei dati nascosti, snippet |
 | `_archive.php` | album, etichette, cestino, ricerca (FTS5 o LIKE), immagini private, link a scadenza |
-| `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, pulizia dei dati nascosti, doppioni, salvataggio; sostituzione di un'immagine a link invariato |
+| `_ingest.php` | ingresso di un'immagine (upload e bot): controlli, pulizia dei dati nascosti, doppioni, salvataggio; sostituzione, ritaglio e zone coperte a link invariato |
 | `_panel.php` | foglio di lavoro del pannello: tessere, scheda laterale, risposte JSON alle azioni |
+| `_editor.php` | editor della scheda: ritaglio e zone coperte |
 | `_api.php` / `_telegram.php` | autenticazione e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
@@ -86,6 +87,29 @@ può rimettere al suo posto o eliminare subito. Due limiti:
 
 **Tastiera.** La griglia si percorre con Tab; Invio o Spazio aprono l'immagine,
 le frecce la cambiano, Esc chiude e torna al punto di partenza.
+
+**Ritagliare e coprire.** «Apri l'editor», nella scheda, serve a tenere solo una
+parte di un'immagine o a nasconderne delle zone, per esempio un nome in una
+schermata. Si trascina sull'immagine con il mouse o con il dito; il risultato la
+sostituisce allo stesso link.
+
+- **I pixel coperti si perdono davvero.** Il server li riscrive in nero pieno e
+  salva un file nuovo: niente sfocature o quadrettature, da cui un testo si può
+  ricostruire.
+- **L'originale.** Se ci sono zone coperte viene eliminato subito, dopo una
+  conferma, insieme a un'eventuale versione precedente. Se si ritaglia soltanto,
+  resta 30 giorni come per una sostituzione. La casella «Conserva l'originale»
+  cambia la scelta.
+- **Che cosa non raggiunge.** Le copie nella memoria dei browser di chi l'ha già
+  vista, quelle salvate da altri e i backup del server fatti prima. Una password
+  o una chiave finita in una schermata pubblica va comunque cambiata.
+- **Formati.** PNG e WebP senza perdita restano senza perdita, fuori dalle zone
+  coperte i pixel sono identici. JPEG e WebP con perdita si ricomprimono a
+  qualità 92. Il profilo colore RGB si conserva. Le GIF ferme diventano PNG; le
+  immagini animate non si modificano.
+- **Tastiera.** «Riquadro» ne aggiunge uno al centro; frecce per spostarlo,
+  Maiuscole e frecce per ridimensionarlo, con Ctrl un pixel alla volta, Canc per
+  toglierlo, Ctrl+Z per annullare. L'editor richiede JavaScript.
 
 ## Prove
 
