@@ -408,6 +408,12 @@ theme_head('Gallery · Admin', $sub . ' · utente ' . (current_user() ?? '?'));
 </div>
 <?php endif; ?>
 
+<?php $fcheck = files_check(); $fbad = files_problems($fcheck); $fdb = ($fcheck['db'] ?? 'ok') !== 'ok';
+if (($fbad || $fdb) && $view !== 'cruscotto'): /* originali rovinati: si vede ovunque */ ?>
+<div class="warnbox" role="alert"><b><?= $fbad ? (count($fbad) === 1 ? 'Un file originale è mancante o rovinato' : count($fbad) . ' file originali sono mancanti o rovinati') : 'Il database ha un problema' ?></b>,
+  secondo il controllo del <?= h(date('d/m/Y H:i', (int) $fcheck['checked_at'])) ?>. <a href="<?= view_url(['v' => 'cruscotto']) ?>#file">Vedi che cosa fare</a></div>
+<?php endif; ?>
+
 <?php if (($view === 'album' || $view === 'link') && !public_paths_open()): ?>
 <div class="warnbox">Apache chiede ancora la password sugli album condivisi (<code>/gallery/a/</code>) e sulle pagine delle immagini
   (<code>/gallery/p/</code>): chi riceve il link non riesce ad aprirlo. Una volta, da root: <code><?= h(root_command()) ?></code></div>
@@ -673,6 +679,36 @@ $pageUrl = fn(int $p) => view_url(['q' => $q, 'tag' => $tag, 'uso' => $uso, 'p' 
   <?php endif; ?>
   <?php endif; /* stats ok */ ?>
 
+  <section class="card wide" id="file">
+    <h2>Integrità dei file</h2>
+    <?php if (!$fcheck): ?>
+    <p class="note">Nessun controllo, per ora: lo fa ogni notte <code>check_files.php</code>, se è nel crontab (la riga è all'inizio del file).</p>
+    <?php else: ?>
+    <?php if (time() - (int) $fcheck['checked_at'] > FILES_STALE_HOURS * 3600): ?>
+    <div class="warnbox">Il controllo non gira da <?= h(preg_replace('~^da ~', '', time_left((int) $fcheck['checked_at']))) ?>: guarda il crontab e <code>stats/files.log</code>.</div>
+    <?php endif; ?>
+    <p class="note"><?= !$fbad && !$fdb ? '✓ Tutti gli originali sono quelli caricati. ' : '' ?>Ultimo controllo il <?= h(date('d/m/Y H:i', (int) $fcheck['checked_at'])) ?>:
+      <?= (int) $fcheck['files'] ?> file, <?= mb((int) $fcheck['bytes']) ?>, cestino e versioni precedenti compresi<?= !empty($fcheck['nosha']) ? '; ' . (int) $fcheck['nosha'] . ' senza impronta, non verificabili' : '' ?>.</p>
+    <?php if ($fdb): ?><div class="warnbox">Il database non supera il controllo di SQLite: <?= h((string) $fcheck['db']) ?></div><?php endif; ?>
+    <?php if ($fbad): ?>
+    <div class="tbl-scroll"><table class="dt">
+      <tr><th>Immagine</th><th>File</th><th>Stato</th><th>Dal</th></tr>
+      <?php foreach ($fbad as $p): ?>
+      <tr><td><a href="<?= view_url(['q' => 'id:' . $p['short']]) ?>"><code><?= h($p['short']) ?></code></a><?= $p['what'] !== 'immagine' ? ' · ' . h($p['what']) : '' ?></td>
+        <td><code><?= h($p['filename']) ?></code></td><td><b><?= h($p['state']) ?></b></td><td><?= h(date('d/m/Y', (int) $p['since'])) ?></td></tr>
+      <?php endforeach; ?>
+    </table></div>
+    <p class="note">Per cercarli in una copia di sicurezza e rimetterli al loro posto, solo se identici all'originale (senza <code>--restore</code> li elenca soltanto):</p>
+    <pre class="code">sudo php <?= h(dirname(__DIR__)) ?>/check_files.php --from CARTELLA-DELLE-COPIE --restore</pre>
+    <p class="note">Meglio presto: le copie più vecchie, quelle ancora buone, prima o poi si cancellano.</p>
+    <?php endif; ?>
+    <?php if (!empty($fcheck['extra_n'])): ?>
+    <details><summary class="note"><?= (int) $fcheck['extra_n'] ?> file in <code>uploads/</code> che non appartengono a nessuna immagine</summary>
+      <p class="note" style="word-break:break-all"><?= h(implode(' · ', $fcheck['extra'])) ?><?= $fcheck['extra_n'] > count($fcheck['extra']) ? ' …' : '' ?></p></details>
+    <?php endif; ?>
+    <?php endif; ?>
+  </section>
+
   <section class="card">
     <h2>Spazio per album</h2>
     <?php $amax = max(1, max(array_column($byAlb, 'b') ?: [1])); ?>
@@ -810,7 +846,7 @@ curl -H "X-Api-Token: $TOKEN" "<?= h($B) ?>/api/images.php?q=tag:forum"</pre>
       <?php foreach ($tokens as $t): $on = $t['state'] === 'attivo'; ?>
       <tr><td><b><?= h($t['name']) ?></b><br><span style="color:var(--muted)"><code>…<?= h($t['hint']) ?></code> · creato il <?= h(date('d/m/Y', (int) $t['created_at'])) ?></span></td>
         <td><?= h(implode(', ', array_map(fn($s) => API_SCOPES[$s][0], $t['scopes']))) ?></td>
-        <td><span class="use <?= $on ? 'on' : 'off' ?>"><?= h($t['state']) ?></span><br><?= $t['expires_at'] === null ? 'senza scadenza' : ((int) $t['expires_at'] > time() ? 'scade ' : 'scaduto ') . h(time_left((int) $t['expires_at'])) ?></td>
+        <td><span class="use <?= $on ? 'on' : 'off' ?>"><?= h($t['state']) ?></span><br><?= $t['state'] === 'revocato' ? 'il ' . h(date('d/m/Y', (int) $t['revoked_at'])) : ($t['expires_at'] === null ? 'senza scadenza' : ((int) $t['expires_at'] > time() ? 'scade ' : 'scaduto ') . h(time_left((int) $t['expires_at']))) ?></td>
         <td><?= $t['last_used_at'] ? h(date('d/m/Y H:i', (int) $t['last_used_at'])) : 'mai' ?></td>
         <td><?php if ($on): ?><form method="post" data-confirm="Revocare il token «<?= h($t['name']) ?>»? Il programma che lo usa smetterà di funzionare."><?= csrf_field() ?>
           <input type="hidden" name="act" value="token_revoke"><input type="hidden" name="id" value="<?= (int) $t['id'] ?>">

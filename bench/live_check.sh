@@ -161,6 +161,18 @@ elif [ "$N_FTS" = "$N_IMG" ]; then ok "indice di ricerca allineato: $N_FTS voci 
 else err "indice di ricerca disallineato: $N_FTS voci per $N_IMG immagini"; fi
 
 # ---------------------------------------------------------------------------
+if [ -f "$APP/check_files.php" ]; then
+  say "Integrita' degli originali (ricalcola le impronte, non scrive)"
+  RC=0; OUT="$(php "$APP/check_files.php" --dry-run 2>&1)" || RC=$?
+  case "$RC" in
+    0) ok "$(tail -1 <<< "$OUT")" ;;
+    3) err "$OUT" ;;
+    *) err "controllo non riuscito: $OUT" ;;
+  esac
+  crontab -l 2>/dev/null | grep -v '^\s*#' | grep -q 'check_files\.php' && ok "controllo notturno nel crontab di $(id -un)" || warn "check_files.php non e' nel crontab di $(id -un)"
+fi
+
+# ---------------------------------------------------------------------------
 say "Statistiche d'uso"
 STATS="$(php -r '$s = @include $argv[1] . "/secret.php"; echo (is_array($s) && !empty($s["STATS_DB"])) ? $s["STATS_DB"] : $argv[1] . "/stats/stats.db";' "$APP")"
 if [ ! -f "$STATS" ]; then
@@ -208,14 +220,14 @@ CURL=(curl -sS -k --max-time 15 --resolve "$HOST:443:127.0.0.1")
 code() { "${CURL[@]}" -o /dev/null -w '%{http_code}' "https://$HOST$1" 2>/dev/null || echo 000; }
 
 for p in /gallery/ /gallery/admin/ /gallery/upload.php /gallery/api/upload.php /gallery/delete.php \
-         /gallery/regen_thumbs.php /gallery/_fpm_check.php /gallery/stats_update.php /gallery/view.php \
+         /gallery/regen_thumbs.php /gallery/_fpm_check.php /gallery/stats_update.php /gallery/check_files.php /gallery/view.php \
          /gallery/admin/tools.php; do
   c="$(code "$p")"; [ "$c" = 401 ] && ok "$p -> 401" || err "$p -> $c (atteso 401)"
 done
 for p in /gallery/secret.php /gallery/config.php /gallery/_migrations.php /gallery/_images.php /gallery/_archive.php \
          /gallery/schema.sql /gallery/CHANGES.md /gallery/.htaccess /gallery/apply_root_tasks.sh \
          /gallery/bench/run.sh /gallery/bench/tests.php /gallery/uploads/ /gallery/thumbs/ \
-         /gallery/_stats.php /gallery/stats/ /gallery/stats/stats.db /gallery/stats/update.log \
+         /gallery/_stats.php /gallery/stats/ /gallery/stats/stats.db /gallery/stats/update.log /gallery/stats/files.json \
          /gallery/_api.php /gallery/_ingest.php /gallery/_telegram.php /gallery/_panel.php /gallery/_editor.php /gallery/_public.php; do
   body="$("${CURL[@]}" -w '\n%{http_code}' "https://$HOST$p" 2>/dev/null)"; c="${body##*$'\n'}"
   if [[ "$c" =~ ^(401|403|404)$ ]] && ! grep -qE '<\?php|API_TOKEN|DB_PATH' <<< "$body"; then ok "$p -> $c"

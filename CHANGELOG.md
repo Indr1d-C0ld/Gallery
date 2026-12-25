@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-25 (12) — Integrità degli originali
+
+**Controllo.** `check_files.php`, ogni notte dal crontab, ricalcola le impronte
+degli originali (cestino e versioni precedenti compresi) e controlla il
+database. I file mancanti o alterati si vedono in tutto il pannello e, in
+dettaglio, nel Cruscotto; così anche i file che non appartengono a nessuna
+immagine.
+
+**Recupero.** `--from CARTELLA` cerca i file rovinati in una copia di sicurezza
+e accetta solo quelli identici all'originale; `--restore` li rimette al loro
+posto. Da root, in `uploads/` lavora con l'utente del server web.
+
+**Correzione.** Un token revocato mostra la data della revoca, non più «scade
+fra 90 giorni».
+
+**Da fare all'aggiornamento.** Una riga nel crontab (all'inizio di
+`check_files.php`). Nessuna migrazione, la conf di Apache non cambia.
+
+**Banco.** 582 prove.
+
 ## 2026-12-25 (11) — Token dell'API con permessi
 
 **Token.** Nel pannello, Strumenti: un token per ogni programma, con nome,

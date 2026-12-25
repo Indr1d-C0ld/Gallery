@@ -296,6 +296,47 @@ function trash_count(): int {
 }
 
 /* ---------------------------------------------------------------------------
+ * Integrita' degli originali: il controllo e' check_files.php (di notte), qui
+ * sta cio' che serve anche al pannello
+ * ------------------------------------------------------------------------- */
+const FILES_STALE_HOURS = 36;
+
+/* 'ok', 'mancante', 'illeggibile', 'alterato' o 'senza impronta' */
+function file_state(string $filename, ?string $sha): string {
+  $p = upload_path($filename);
+  if (!is_file($p)) return 'mancante';
+  if ((string) $sha === '') return 'senza impronta';
+  $h = @hash_file('sha256', $p);
+  if ($h === false) return 'illeggibile';
+  return hash_equals($sha, $h) ? 'ok' : 'alterato';
+}
+
+/* Accanto alle statistiche: lo scrive il job notturno, il server web legge. */
+function files_check_path(): string { return dirname(stats_path()) . '/files.json'; }
+
+function files_check(): ?array {
+  $j = json_decode((string) @file_get_contents(files_check_path()), true);
+  return is_array($j) && isset($j['checked_at'], $j['problems']) && is_array($j['problems']) ? $j : null;
+}
+
+/* I problemi dell'ultimo controllo che ci sono ancora: quelli elencati si
+ * riverificano adesso (i primi $max), perche' nel frattempo il file puo' essere stato
+ * recuperato, sostituito o eliminato. */
+function files_problems(?array $check, int $max = 50): array {
+  $q = db()->prepare("SELECT sha256 FROM images WHERE short=? AND filename=?
+                      UNION ALL SELECT p.sha256 FROM image_previous p JOIN images i ON i.id = p.image_id WHERE i.short=? AND p.filename=?");
+  $out = [];
+  foreach (array_slice($check['problems'] ?? [], 0, $max) as $p) {
+    $q->execute([$p['short'], $p['filename'], $p['short'], $p['filename']]);
+    $sha = $q->fetchAll(PDO::FETCH_COLUMN);
+    if (!$sha) continue;
+    $p['state'] = file_state((string) $p['filename'], $sha[0]);
+    if (!in_array($p['state'], ['ok', 'senza impronta'], true)) $out[] = $p;
+  }
+  return $out;
+}
+
+/* ---------------------------------------------------------------------------
  * Versione precedente di un'immagine sostituita (replace_image, _ingest.php)
  * ------------------------------------------------------------------------- */
 

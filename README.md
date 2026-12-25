@@ -33,6 +33,7 @@ un album si condivide con un link e un'immagine può avere una sua pagina.
 | `_public.php` | link degli album, password, ZIP, pagine pubbliche |
 | `_api.php` / `_telegram.php` | token con permessi e JSON dell'API; bot Telegram (webhook, collegamento con codice) |
 | `stats_update.php` | job notturno (cron): legge i log di accesso di Apache e aggiorna le statistiche d'uso in `stats/stats.db` |
+| `check_files.php` | controllo notturno (cron): gli originali sono ancora quelli caricati? Recupera quelli rovinati da una copia di sicurezza |
 | `_stats.php` | statistiche d'uso: lettura delle righe di log, provenienze (pagine, app, servizi, bot), consultazione per il pannello |
 | `_migrations.php` | migrazioni dello schema, applicate dall'app alla prima richiesta |
 | `_theme.php` | tema condiviso: CSS a token (chiaro/scuro), lightbox, formati degli snippet |
@@ -163,6 +164,23 @@ si perde si revoca quello, e gli altri continuano a funzionare.
 - `API_TOKEN` in `secret.php` continua a valere, con tutti i permessi. Il
   pannello ne mostra l'ultimo uso: quando nessuno lo usa più, si può svuotare.
 
+**Integrità degli originali.** Di ogni file caricato il database conserva
+l'impronta SHA-256. Ogni notte `check_files.php` la ricalcola, anche per il
+cestino e le versioni precedenti, e controlla il database. Se un originale manca
+o è cambiato anche di un solo bit, l'avviso compare in tutto il pannello e il
+Cruscotto elenca i file. Il controllo legge soltanto.
+
+```bash
+php check_files.php                                              # controlla adesso
+sudo php check_files.php --from /percorso/delle/copie            # che cosa si può recuperare, e da dove
+sudo php check_files.php --from /percorso/delle/copie --restore  # rimette al loro posto i file
+```
+
+Dalle copie si accettano solo file con l'impronta giusta; quello rovinato resta
+accanto, con `.rovinato-DATA` nel nome. Il controllo trova il danno ma non fa le
+copie: quelle servono comunque, e conviene recuperare presto, prima che le più
+vecchie vengano cancellate.
+
 ## Prove
 
 ```bash
@@ -217,6 +235,9 @@ sudo bash apply_root_tasks.sh --host tuo-dominio.tld
 chgrp www-data stats && chmod 2750 stats
 crontab -e    # utente del gruppo adm, che legge i log di Apache:
 # 50 1 * * * umask 027; /usr/bin/php /percorso/gallery/stats_update.php --quiet >> /percorso/gallery/stats/update.log 2>&1
+
+# 6. Integrità degli originali (facoltativa, consigliata): stesso crontab
+# 55 1 * * * umask 027; /usr/bin/php /percorso/gallery/check_files.php --quiet >> /percorso/gallery/stats/files.log 2>&1
 ```
 
 `apply_root_tasks.sh` installa la conf Apache (con backup + `configtest` +

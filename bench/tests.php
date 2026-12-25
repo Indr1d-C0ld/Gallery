@@ -2058,6 +2058,72 @@ group("Token dell'API con permessi", function () use ($C, $WWW) {
 });
 
 /* ======================================================================= */
+group('Integrità degli originali', function () use ($C, $WWW, $TMP) {
+  $up = function (string $n, int $w) { [, $j] = upload_json(make_img($n, $w, 300, 'png'), 'image/png', ['folder' => 'Integrità', 'title' => $n]); return $j['id']; };
+  $run = function (string ...$a) use ($WWW): array { exec('php ' . escapeshellarg("$WWW/check_files.php") . ' ' . implode(' ', array_map('escapeshellarg', $a)) . ' 2>&1', $o, $rc); clearstatcache(); return [$rc, implode("\n", $o)]; };
+  $js = "$WWW/stats/files.json"; $res = fn() => json_decode((string) @file_get_contents($js), true);
+  $file = fn(string $s) => "$WWW/uploads/" . row($s)['filename'];
+  $panel = fn(string $v = '') => browser_get('/gallery/admin/index.php' . ($v ? "?v=$v" : ''))['body'];
+  @unlink($js);
+  check('mai girato: il cruscotto dice come avviarlo', str_contains($panel('cruscotto'), 'check_files.php') && !str_contains($panel(), 'file originali'));
+  [$rc0] = $run('--dry-run'); check('--dry-run non scrive', !is_file($js), (string) $rc0);
+
+  // le prove precedenti lasciano file di proposito diversi: si parte da un archivio coerente
+  foreach (db_bench()->query("SELECT id, filename FROM images")->fetchAll() as $r) { $p = "$WWW/uploads/{$r['filename']}"; if (is_file($p)) db_bench()->prepare("UPDATE images SET sha256=? WHERE id=?")->execute([hash_file('sha256', $p), $r['id']]); else db_bench()->prepare("DELETE FROM images WHERE id=?")->execute([$r['id']]); }
+  foreach (db_bench()->query("SELECT image_id, filename FROM image_previous")->fetchAll() as $r) { $p = "$WWW/uploads/{$r['filename']}"; if (is_file($p)) db_bench()->prepare("UPDATE image_previous SET sha256=? WHERE image_id=?")->execute([hash_file('sha256', $p), $r['image_id']]); else db_bench()->prepare("DELETE FROM image_previous WHERE image_id=?")->execute([$r['image_id']]); }
+  $A = $up('int1', 501); $B = $up('int2', 502); $K = $up('int3', 503); $P = $up('int4', 504);
+  admin_post(['act' => 'delete', 'short' => $K, 'in_use_ok' => '1']);
+  browser_post('/gallery/admin/index.php', ['csrf' => csrf(), 'act' => 'replace', 'short' => $P, 'img' => new CURLFile(make_img('int5', 505, 300, 'png'), 'image/png', 'n.png')]);
+  $prev = q1("SELECT p.filename FROM image_previous p JOIN images i ON i.id=p.image_id WHERE i.short=?", [$P]);
+  $n = (int) q1("SELECT (SELECT COUNT(*) FROM images) + (SELECT COUNT(*) FROM image_previous)");
+  [$rc, $out] = $run(); $j = $res();
+  check('tutto a posto: esito 0, cestino e versioni precedenti compresi', $rc === 0 && ($j['files'] ?? 0) === $n && $j['problems'] === [] && $j['db'] === 'ok' && $prev, "$rc $out");
+  check('  risultato leggibile dal server web, non da altri', (fileperms($js) & 0777) === 0640);
+  $v = $panel('cruscotto'); check('  il cruscotto lo dice', str_contains($v, 'Tutti gli originali sono quelli caricati') && str_contains($v, "$n file"));
+
+  // --- le copie di sicurezza: due istantanee, la piu' recente gia' rovinata
+  $bk = "$TMP/copie"; foreach (['2026-01-01', '2026-01-02'] as $d) @mkdir("$bk/$d/uploads", 0700, true);
+  foreach ([$A, $B, $K] as $s) copy($file($s), "$bk/2026-01-01/uploads/" . basename($file($s)));
+  file_put_contents("$bk/2026-01-02/uploads/" . basename($file($A)), 'rovinata anche qui');
+  $good = sha1_file($file($A)); $fa = $file($A);
+
+  // --- danni: un byte cambiato con data e dimensione uguali, un file sparito, uno del cestino, uno precedente
+  $mt = filemtime($fa); $bin = file_get_contents($fa); $bin[100] = chr(ord($bin[100]) ^ 1); file_put_contents($fa, $bin); touch($fa, $mt);
+  unlink($file($B)); file_put_contents($file($K), ''); unlink("$WWW/uploads/$prev");
+  file_put_contents("$WWW/uploads/estraneo.png", 'x'); touch("$WWW/uploads/estraneo.png", time() - 7200); file_put_contents("$WWW/uploads/appena.png", 'x');
+  [$rc, $out] = $run('--quiet'); $j = $res(); $st = array_column($j['problems'], 'state', 'filename');
+  check('danni trovati: esito 3', $rc === 3 && count($j['problems']) === 4, $out);
+  check('  un solo bit cambiato: alterato', ($st[basename($fa)] ?? '') === 'alterato');
+  check('  sparito: mancante; svuotato nel cestino: alterato; versione precedente: mancante', ($st[row($B)['filename']] ?? '') === 'mancante' && ($st[row($K)['filename']] ?? '') === 'alterato' && ($st[$prev] ?? '') === 'mancante' && in_array('versione precedente', array_column($j['problems'], 'what'), true));
+  check('  un file estraneo è segnalato, uno appena scritto no', $j['extra'] === ['estraneo.png']);
+  check('  --quiet: una riga per problema più il riepilogo, con la data', count(explode("\n", $out)) === 5 && preg_match('~^\d{4}-\d\d-\d\d \d\d:\d\d ~', $out));
+  $v = $panel(); check('avviso in ogni vista del pannello', str_contains($v, '4 file originali sono mancanti o rovinati') && str_contains($panel('album'), 'mancanti o rovinati'));
+  $v = $panel('cruscotto'); check('  il cruscotto elenca i file e il comando per recuperarli', str_contains($v, basename($fa)) && str_contains($v, '--restore') && !str_contains($v, 'Tutti gli originali'));
+  check('  chi non ha la password non ne sa nulla', req('GET', '/gallery/check_files.php')['code'] !== 200 && req('GET', '/gallery/stats/files.json')['code'] !== 200);
+  $s0 = $j['problems'][0]['since']; $j['problems'][0]['since'] = $s0 - 86400 * 3; file_put_contents($js, json_encode($j)); $run(); $j2 = $res();
+  check('  al controllo dopo resta la data in cui il danno è comparso', in_array($s0 - 86400 * 3, array_column($j2['problems'], 'since'), true));
+
+  // --- recupero
+  [$rc, $out] = $run('--from', $bk);
+  check('--from: dice da quale copia, senza toccare niente', $rc === 3 && str_contains($out, '2026-01-01/uploads/' . basename($fa)) && str_contains($out, 'nessuna copia integra') && !is_file($file($B)) && sha1_file($fa) !== $good, $out);
+  [$rc, $out] = $run('--from', $bk, '--restore');
+  check('--restore: tornano identici; senza copia integra resta segnalato', sha1_file($fa) === $good && is_file($file($B)) && hash_file('sha256', $file($K)) === row($K)['sha256'] && $rc === 3 && count($res()['problems']) === 1, $out);
+  check('  il file rovinato resta accanto, niente temporanei', count(glob("$fa.rovinato-*")) === 1 && !glob("$WWW/uploads/.recupero-*") && (fileperms($fa) & 0777) === 0644);
+  check('  l\'immagine si vede di nuovo', sha1(req('GET', "/gallery/i/$A")['body']) === $good);
+  check('--restore senza --from, cartella inesistente: esito 1', $run('--restore')[0] === 1 && $run('--from', "$TMP/non-c-e")[0] === 1);
+
+  // --- il pannello non resta indietro
+  check('un problema risolto dopo il controllo non si mostra più', str_contains($panel(), 'mancante o rovinato') && (function () use ($P, $panel) { admin_post(['act' => 'delete', 'short' => $P, 'in_use_ok' => '1']); admin_post(['act' => 'purge', 'short' => $P, 'in_use_ok' => '1']); return !str_contains($panel(), 'mancante o rovinato'); })());
+  $j = $res(); $j['checked_at'] = time() - 40 * 3600; $j['problems'] = []; file_put_contents($js, json_encode($j));
+  check('controllo fermo da 40 ore: il cruscotto avvisa', str_contains($panel('cruscotto'), 'non gira da 40 ore'));
+  file_put_contents($js, '{rotto'); check('risultato illeggibile: il pannello funziona', browser_get('/gallery/admin/index.php?v=cruscotto')['code'] === 200);
+  foreach (['estraneo.png', 'appena.png'] as $f) @unlink("$WWW/uploads/$f"); array_map('unlink', glob("$WWW/uploads/*.rovinato-*")); @unlink($js);
+  // --- token revocato
+  admin_post(['act' => 'token_new', 'name' => 'Da revocare', 'scope[0]' => 'read', 'dur' => '7776000'], 'strumenti'); admin_post(['act' => 'token_revoke', 'id' => (string) q1("SELECT MAX(id) FROM api_tokens")], 'strumenti');
+  check('token revocato: la data della revoca, non «scade fra»', preg_match('~Da revocare</b>.*?</tr>~s', $panel('strumenti'), $m) && str_contains($m[0], 'il ' . date('d/m/Y')) && !str_contains($m[0], 'scade'));
+});
+
+/* ======================================================================= */
 group('Log degli errori PHP', function () use (&$live_shorts, &$first, &$uploaded, &$n_img, &$copy_migrated, $C, $WWW, $TMP, $EXPECT) {
   $log = log_since(0);
   // il file oltre post_max_size lo mandano apposta le prove del pannello
