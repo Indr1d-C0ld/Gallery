@@ -102,7 +102,8 @@ function album_cookie_value(array $link, int $until): string {
 function album_unlocked(array $link): bool {
   if ($link['password'] === null) return true;
   $c = in_str($_COOKIE, album_cookie_name($link));
-  $until = (int) $c;
+  // solo la parte prima del punto: (int) su "1798236000.3e5…" legge la firma come esponente
+  $until = (int) strstr($c, '.', true);
   return $until > time() && hash_equals(album_cookie_value($link, $until), $c);
 }
 

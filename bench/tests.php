@@ -1898,6 +1898,8 @@ group('Album condivisi e pagine pubbliche', function () use ($C, $WWW, $TMP) {
   $r = req('POST', $V, ['post' => ['password' => 'pesce-lesso 7']]); $ck = explode(';', $r['h']['set-cookie'] ?? '')[0];
   check('  giusta: 303 e cookie limitato a questo album', $r['code'] === 303 && preg_match('~path=' . preg_quote($V, '~') . '(;|$)~i', $r['h']['set-cookie'] ?? '') && stripos($r['h']['set-cookie'], 'httponly') !== false);
   check('  con il cookie si vede tutto', str_contains(req('GET', $V, ['headers' => ["Cookie: $ck"]])['body'], 'Tetti') && req('GET', "$V/i/$id", ['headers' => ["Cookie: $ck"]])['code'] === 200 && req('GET', "$V/zip", ['headers' => ["Cookie: $ck"]])['code'] === 200);
+  $e = time() + 1000; while (!preg_match('~^\d*e\d~', $es = hash_hmac('sha256', "accesso|$e|{$l['password']}", $l['secret']))) $e++;
+  check('  firma che sembra un esponente (3e5…): il cookie vale lo stesso', req('GET', "$V/i/$id", ['headers' => ['Cookie: ga_' . substr(hash('sha256', $W), 0, 16) . "=$e.$es"]])['code'] === 200, "$e.$es");
   [$cn, $cv] = explode('=', $ck, 2); [$exp, $sig] = explode('.', urldecode($cv), 2);
   check('  cookie ritoccato o scaduto: chiuso', req('GET', "$V/i/$id", ['headers' => ["Cookie: $cn=" . ($exp + 9999) . ".$sig"]])['code'] === 403 && req('GET', "$V/i/$id", ['headers' => ["Cookie: $cn=1.$sig"]])['code'] === 403
     && req('GET', "$V/i/$id", ['headers' => ["Cookie: {$cn}[]=x"]])['code'] === 403);
