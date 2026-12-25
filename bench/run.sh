@@ -18,6 +18,8 @@
 #                   stessa di --code; il DB e' quello di DB_PATH nel suo
 #                   secret.php). Per provare codice preparato altrove:
 #                   --code /percorso/copia --data /percorso/installazione
+#      --sample     niente dati veri: prepara un archivio di esempio (bench/sample.php)
+#                   e lo cancella alla fine. E' cosi' che le prove girano su GitHub
 #      --dir DIR    cartella del banco (default: nuova cartella temporanea)
 #      --keep       non cancellare il banco alla fine (contiene copie delle
 #                   immagini private: ricordarsi di rimuoverlo)
@@ -37,6 +39,7 @@ DATA=""
 BENCH=""
 KEEP=0
 SERVE=0
+SAMPLE=""
 STATS_SRC=""
 
 while [ $# -gt 0 ]; do
@@ -44,19 +47,30 @@ while [ $# -gt 0 ]; do
     --code) CODE="$(cd "${2:?}" && pwd)"; shift ;;
     --data) DATA="$(cd "${2:?}" && pwd)"; shift ;;
     --dir)  BENCH="${2:?}"; shift ;;
+    --sample) SAMPLE=1 ;;
     --keep) KEEP=1 ;;
     --serve) SERVE=1 ;;
     --stats) STATS_SRC="${2:?}"; shift ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     *) echo "opzione sconosciuta: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
-[ -n "$DATA" ] || DATA="$CODE"
-
 say()  { printf '\033[1m== %s\033[0m\n' "$*"; }
 die()  { printf '\033[31m!! %s\033[0m\n' "$*" >&2; exit 1; }
+
+# --- Archivio di esempio, al posto di un'installazione vera -------------------
+if [ -n "$SAMPLE" ]; then
+  [ -z "$DATA" ] || die "--sample e --data insieme non hanno senso"
+  SAMPLE="$(mktemp -d "${TMPDIR:-/tmp}/gallery-sample.XXXXXX")"
+  trap 'rm -rf "$SAMPLE"' EXIT
+  rsync -a --no-owner --no-group --chmod=u+rwX --exclude='.git' --exclude='.claude' --exclude='/config.php' --exclude='/secret.php' \
+    --exclude='/gallery.db*' --exclude='/uploads/*' --exclude='/thumbs/*' --exclude='/stats/*' "$CODE"/ "$SAMPLE"/
+  php "$HERE/sample.php" "$SAMPLE" || die "archivio di esempio non riuscito"
+  CODE="$SAMPLE"; DATA="$SAMPLE"
+fi
+[ -n "$DATA" ] || DATA="$CODE"
 
 # --- Dati reali: solo lettura ----------------------------------------------
 REAL_DB="$(php -r '$s = @include $argv[1]; echo (is_array($s) && !empty($s["DB_PATH"])) ? $s["DB_PATH"] : dirname($argv[1]) . "/gallery.db";' "$DATA/secret.php")"
@@ -95,6 +109,7 @@ cleanup() {
     chmod -R u+w "$BENCH" 2>/dev/null || true
     rm -rf "$BENCH"
   fi
+  [ -z "$SAMPLE" ] || rm -rf "$SAMPLE"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM      # cosi' anche Ctrl+C e kill passano da cleanup

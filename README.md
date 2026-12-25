@@ -1,5 +1,7 @@
 # Gallery
 
+[![Prove](https://github.com/Indr1d-C0ld/Gallery/actions/workflows/prove.yml/badge.svg?branch=main)](https://github.com/Indr1d-C0ld/Gallery/actions/workflows/prove.yml)
+
 Image host personale in PHP puro + SQLite: upload con thumbnail automatica,
 album, ricerca full-text (FTS5), snippet Markdown/BBCode pronti per i forum,
 pannello di amministrazione, e un tema "provini fotografici / contact sheet"
@@ -39,7 +41,7 @@ un album si condivide con un link e un'immagine può avere una sua pagina.
 | `_migrations.php` | migrazioni dello schema, applicate dall'app alla prima richiesta |
 | `_theme.php` | tema condiviso: CSS a token (chiaro/scuro), lightbox, formati degli snippet |
 | `migrate.php` | stato delle migrazioni (`--status`) e applicazione da riga di comando |
-| `bench/` | banco di prova isolato (`run.sh`, `--serve` per il browser) e controllo dell'installazione (`live_check.sh`) |
+| `bench/` | banco di prova isolato (`run.sh`; `--serve` per il browser, `--sample` senza dati veri) e controllo dell'installazione (`live_check.sh`) |
 | `apply_root_tasks.sh` | installa la conf Apache, genera l'API token, lancia `migrate.php`, verifica |
 
 ## Come tratta le immagini
@@ -202,10 +204,17 @@ vecchie vengano cancellate.
 ```bash
 bash bench/run.sh            # copia isolata, prove automatiche, dati reali mai toccati
 bash bench/run.sh --serve    # la stessa copia accesa, da provare nel browser
+bash bench/run.sh --sample   # senza un'installazione: archivio di esempio creato sul momento
 ```
 
 Per provare codice nuovo sui dati di un'installazione esistente:
 `--code /percorso/copia --data /percorso/installazione`.
+
+A ogni push su `main` e a ogni pull request le stesse prove girano su GitHub
+(`.github/workflows/prove.yml`), in Debian 13 e con `--sample`: nessun dato vero e
+nessun segreto. `--sample` funziona anche con `--serve`, per vedere Gallery senza
+installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comandi
+`sqlite3`, `rsync`, `curl` e `unzip`.
 
 ## Sicurezza
 

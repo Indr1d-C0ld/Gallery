@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-25 (14) — Prove automatiche su GitHub
+
+**Prove.** A ogni push su `main` e a ogni pull request GitHub controlla la
+sintassi e lancia tutto il banco, in Debian 13. Il banco non ha più bisogno di
+un'installazione: `bench/run.sh --sample` prepara un archivio di esempio
+(`bench/sample.php`) e alla fine lo cancella.
+
+**Correzione.** Negli album con password circa un accesso su dieci non riusciva:
+la password giusta veniva accettata, ma la pagina la chiedeva di nuovo. La
+scadenza scritta nel cookie si leggeva male quando la firma cominciava come un
+esponente (`3e5…`). L'errore chiudeva a chi aveva diritto, non apriva ad altri.
+
+**Da fare all'aggiornamento.** Nulla: nessuna migrazione, nessuna riga nel
+crontab, la conf di Apache non cambia.
+
+**Banco.** 603 prove, 602 sull'archivio di esempio.
+
 ## 2026-12-25 (13) — Dove sono citate le immagini
 
 **Ricerca nei testi.** `find_refs.php`, dal crontab, legge i testi di un sito

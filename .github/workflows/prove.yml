@@ -1,0 +1,50 @@
+# Prove automatiche: sintassi e banco (bench/run.sh) a ogni modifica.
+# Girano in Debian 13, con la stessa versione di PHP del server, su un archivio
+# di esempio creato sul momento: nessun dato vero, nessun segreto.
+name: Prove
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prove-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  banco:
+    name: Banco di prova
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Pacchetti
+        run: |
+          apt-get update -q
+          apt-get install -yq --no-install-recommends ca-certificates git curl rsync unzip sqlite3 \
+            php-cli php-curl php-gd php-intl php-mbstring php-sqlite3 php-xml php-zip
+          php -v
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sintassi
+        run: |
+          find . -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l | { grep -v '^No syntax errors' || true; }
+          find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -n1 bash -n
+
+      # le prove sui permessi non dicono nulla se le lancia root
+      - name: Banco
+        run: |
+          useradd --create-home prove
+          install -d -o prove /tmp/banco
+          runuser -u prove -- env TMPDIR=/tmp/banco bash bench/run.sh --sample
