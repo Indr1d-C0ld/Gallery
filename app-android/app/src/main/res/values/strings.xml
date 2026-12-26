@@ -2,4 +2,10 @@
 <resources>
     <string name="app_name">Gallery</string>
     <string name="carica_in">Carica in Gallery</string>
+    <string name="sc_scatta">Scatta</string>
+    <string name="sc_scatta_lungo">Scatta e carica</string>
+    <string name="sc_scegli">Scegli foto</string>
+    <string name="sc_scegli_lungo">Scegli foto da caricare</string>
+    <string name="sc_cerca">Cerca</string>
+    <string name="sc_cerca_lungo">Cerca nell\'archivio</string>
 </resources>

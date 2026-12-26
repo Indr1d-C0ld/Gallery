@@ -4,6 +4,24 @@ Dalla 1.0.0 le versioni hanno un numero, `X.Y.Z`: cambia **X** quando per
 aggiornare bisogna fare qualcosa a mano, **Y** quando arrivano novità, **Z**
 quando ci sono solo correzioni. Prima le voci portavano la data.
 
+## 1.4.0 — 2026-12-26 — Rifiniture dell'app
+
+**Novità.** L'app per Android (1.2.0), prima di mandare una foto, la ritaglia e ne
+copre le parti che non si devono leggere: il file si riscrive, sotto il nero non
+resta nulla. Senza rete l'archivio si consulta lo stesso, da una copia
+dell'elenco e dalle immagini già viste. Tenendo premuta l'icona si scatta, si
+scelgono foto o si cerca. Sul tablet la scheda sta di fianco alla griglia.
+
+**Avviso di versione.** L'app dice quando ne è uscita una più nuova. Lo chiede
+alla tua Gallery, a nessun altro.
+
+**API.** `images.php?what=info` porta anche `android`: ultima versione dell'app e
+dove si scarica.
+
+**Da fare all'aggiornamento.** Nulla.
+
+**Banco.** 676 prove, 675 sull'archivio di esempio.
+
 ## 1.3.0 — 2026-12-26 — L'archivio sul telefono
 
 **Novità.** L'app per Android (1.1.0) sfoglia l'archivio: griglia, ricerca,

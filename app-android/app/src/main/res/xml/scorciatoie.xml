@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="scatta" android:icon="@drawable/sc_scatta" android:shortcutShortLabel="@string/sc_scatta" android:shortcutLongLabel="@string/sc_scatta_lungo">
+        <intent android:action="io.github.indr1dc0ld.gallery.SCATTA" android:targetPackage="io.github.indr1dc0ld.gallery" android:targetClass="io.github.indr1dc0ld.gallery.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="scegli" android:icon="@drawable/sc_scegli" android:shortcutShortLabel="@string/sc_scegli" android:shortcutLongLabel="@string/sc_scegli_lungo">
+        <intent android:action="io.github.indr1dc0ld.gallery.SCEGLI" android:targetPackage="io.github.indr1dc0ld.gallery" android:targetClass="io.github.indr1dc0ld.gallery.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="cerca" android:icon="@drawable/sc_cerca" android:shortcutShortLabel="@string/sc_cerca" android:shortcutLongLabel="@string/sc_cerca_lungo">
+        <intent android:action="io.github.indr1dc0ld.gallery.CERCA" android:targetPackage="io.github.indr1dc0ld.gallery" android:targetClass="io.github.indr1dc0ld.gallery.MainActivity" />
+    </shortcut>
+</shortcuts>

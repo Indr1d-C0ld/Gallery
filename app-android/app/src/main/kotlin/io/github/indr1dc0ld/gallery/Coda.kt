@@ -43,6 +43,9 @@ object Coda {
     fun cartella(ctx: Context) = File(ctx.filesDir, "coda").apply { mkdirs() }
     fun originale(ctx: Context, id: String) = File(cartella(ctx), "$id.img")
     fun provino(ctx: Context, id: String) = File(cartella(ctx), "$id.mini")
+    /** La foto com'era, finche' non parte: c'e' solo se e' stata ritoccata. */
+    fun prima(ctx: Context, id: String) = File(cartella(ctx), "$id.prima")
+    fun sorgente(ctx: Context, id: String) = prima(ctx, id).takeIf { it.exists() } ?: originale(ctx, id)
     private fun elenco(ctx: Context) = File(ctx.filesDir, "coda.json")
 
     @Synchronized fun carica(ctx: Context) {
@@ -51,7 +54,7 @@ object Coda {
         stato.value = try { JSONArray(elenco(ctx).readText()).oggetti().map(Voce::da) } catch (_: Exception) { emptyList() }
         // foto preparate e mai mandate, rimaste da una chiusura improvvisa
         val vive = stato.value.map { it.id }.toSet()
-        cartella(ctx).listFiles()?.forEach { if (it.name.substringBefore('.') !in vive) it.delete() }
+        cartella(ctx).listFiles()?.forEach { if (it.name.substringBefore('.') !in vive || ".prima" in it.name || it.name.endsWith(".tmp")) it.delete() }
     }
 
     @Synchronized private fun cambia(ctx: Context, f: (List<Voce>) -> List<Voce>) {
@@ -81,5 +84,5 @@ object Coda {
     }
     fun svuota(ctx: Context) { cambia(ctx) { emptyList() }; cartella(ctx).listFiles()?.forEach { it.delete() } }
 
-    private fun butta(ctx: Context, id: String) { originale(ctx, id).delete(); provino(ctx, id).delete() }
+    fun butta(ctx: Context, id: String) { originale(ctx, id).delete(); prima(ctx, id).delete(); provino(ctx, id).delete() }
 }

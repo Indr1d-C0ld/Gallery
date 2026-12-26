@@ -50,7 +50,7 @@ bash bench/run.sh --sample --serve
 | `admin/passkey.php` | adds a passkey, after confirming the password |
 | `entra.php` / `password.php` | entry page with passkey sign-in; sign-in with the password only |
 | `upload.php` / `api/upload.php` | upload from the form (session + CSRF) and through the API (token in a header); hidden data removed, duplicates recognised |
-| `api/images.php` / `api/image.php` | JSON API: list and search; details, editing, trash, restore, expiring links; `?what=info` returns token scopes, limits and albums; `&file=1` returns the file (`thumb=1` or `w=` for a smaller one), private ones too if the token allows it |
+| `api/images.php` / `api/image.php` | JSON API: list and search; details, editing, trash, restore, expiring links; `?what=info` returns token scopes, limits, albums and the app version; `&file=1` returns the file (`thumb=1` or `w=` for a smaller one), private ones too if the token allows it |
 | `api/telegram.php` | Telegram bot webhook: a photo sent to the bot comes back as a link |
 | `i.php` | serves the image, the thumbnail (`/t/`), smaller versions (`?w=`) and expiring links (`/i/TOKEN`), with ETag/Cache-Control |
 | `album.php` | shared album (`/a/TOKEN`): page, images, password, ZIP |
@@ -298,6 +298,10 @@ Photos shared from the phone go to Gallery, HEIC and AVIF included, and the link
 The app also browses and organises the archive: search, albums, tags, private images, trash, expiring links.
 
 ![The archive: the grid, a full-screen picture, its details, the dark theme](docs/img/archivio.webp)
+
+Before sending, photos can be cropped and parts that must not be read covered. Offline, a copy of the list stays available with the pictures already seen. On tablets the grid and the details sit side by side.
+
+![Covered areas before sending, the archive offline, grid and details on a tablet](docs/img/ritocco.webp)
 
 Pair it from the panel: Strumenti, «Collega questo telefono». Sources and build: [app-android](app-android/README.md) (in Italian).
 

@@ -76,4 +76,32 @@ class BaseTest {
     }
 
     @Test fun data() { assertEquals(1766650000000, istante("2025-12-25T09:06:40+01:00")); assertEquals(0, istante("ieri")) }
+
+    @Test fun ritaglio() {
+        val r = Riquadro(.2f, .2f, .8f, .8f)
+        fun uguali(a: Riquadro, b: Riquadro) { listOf(a.x0 to b.x0, a.y0 to b.y0, a.x1 to b.x1, a.y1 to b.y1).forEach { assertEquals(it.first, it.second, 1e-4f) } }
+        uguali(Riquadro(.1f, .2f, .8f, .8f), r.tira(-1, 0, -.1f, .5f, .1f, .1f))
+        uguali(Riquadro(.2f, .2f, 1f, 1f), r.tira(1, 1, 9f, 9f, .1f, .1f))
+        uguali(Riquadro(.7f, .2f, .8f, .8f), r.tira(-1, 0, 9f, 0f, .1f, .1f))   // non si rovescia
+        uguali(Riquadro(.4f, 0f, 1f, .6f), r.tira(0, 0, 9f, -9f, .1f, .1f))     // spostandosi non cambia misura
+        uguali(Riquadro(0f, .3f, .5f, 1f), Riquadro.fra(.5f, 2f, -1f, .3f))
+        assertTrue(Ritocco().vuoto); assertTrue(!Ritocco(coperte = listOf(r)).vuoto)
+    }
+
+    @Test fun pixelCopertiInFuori() {
+        assertEquals(listOf(33, 33, 67, 67), Riquadro(.333f, .333f, .666f, .666f).coperti(100, 100))
+        assertEquals(listOf(0, 0, 4000, 3000), Riquadro.TUTTO.coperti(4000, 3000)); assertEquals(listOf(0, 0, 4000, 3000), Riquadro.TUTTO.ritagliati(4000, 3000))
+        val (l, a, d, b) = Riquadro(.9999f, .9999f, 1f, 1f).ritagliati(10, 10); assertTrue(d > l && b > a && d <= 10 && b <= 10)
+    }
+
+    @Test fun senzaRete() {
+        val i = Immagine("abc", "", "", "", "Monte al tramonto", "cielo rosa", "Viaggi", listOf("Roma"), 1, 1, "", 1, 0, privata = false, cestinata = false)
+        assertTrue(Filtro("tramonto MONTE").trova(i)); assertTrue(Filtro("tag:roma rosa").trova(i)); assertTrue(Filtro().trova(i))
+        assertTrue(Filtro("tram").trova(i)); assertTrue(!Filtro("ramonto").trova(i)); assertTrue(Filtro("abc").trova(i)); assertTrue(!Filtro("tramonto mare").trova(i)); assertTrue(!Filtro("monte", album = "Blog").trova(i))
+    }
+
+    @Test fun appNuova() {
+        val i = Info("1.4.0", "", emptyList(), 1, 1, emptyList(), app = "1.2.0", appDove = "https://x")
+        assertTrue(i.appNuova("1.1.0")); assertTrue(!i.appNuova("1.2.0")); assertTrue(!i.appNuova("1.10.0")); assertTrue(!i.copy(app = "").appNuova("1.1.0"))
+    }
 }

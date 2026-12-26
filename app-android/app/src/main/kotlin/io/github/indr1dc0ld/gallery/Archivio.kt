@@ -6,6 +6,7 @@ import android.graphics.drawable.Drawable
 import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,9 +16,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.time.OffsetDateTime
@@ -30,6 +34,13 @@ data class Filtro(val testo: String = "", val album: String? = null, val etichet
     /** Dopo una modifica l'immagine sta ancora qui? Il testo non si ricontrolla: lo sa solo il server. */
     fun tiene(i: Immagine) = (vista == Vista.CESTINO) == i.cestinata && (vista != Vista.PRIVATE || i.privata) &&
         (album == null || i.album == album) && (etichetta.isEmpty() || i.etichette.any { it.equals(etichetta, true) })
+
+    /** Senza rete cerca il telefono, alla buona: ogni parola cercata deve cominciarne una dell'immagine. */
+    fun trova(i: Immagine): Boolean {
+        val parole = Regex("[^\\p{L}\\p{N}]+"); val ci = (listOf(i.titolo, i.descrizione, i.album) + i.etichette).flatMap { it.lowercase().split(parole) }
+        val cerco = testo.lowercase().split(Regex("\\s+")).flatMap { it.substringAfter(':').split(parole) }.filter { it.isNotEmpty() }
+        return tiene(i) && (testo.trim() == i.codice || cerco.all { c -> ci.any { it.startsWith(c) } })
+    }
 }
 
 data class Immagine(
@@ -59,6 +70,24 @@ data class Dettaglio(val codice: String, val viste: Int, val giorni: Int, val co
     }
 }
 
+/**
+ * L'elenco dell'archivio sul telefono, per quando il server non risponde: tutto tranne il cestino,
+ * riscritto a ogni lettura riuscita. Sta fra i file privati dell'app e si cancella scollegando.
+ */
+object Copia {
+    private const val TETTO = 2000
+    private fun file(ctx: Context) = File(ctx.filesDir, "archivio.json")
+
+    @Synchronized fun salva(ctx: Context, immagini: List<JSONObject>) {
+        // «delete» e' un indirizzo che elimina senza chiedere altro: non serve e non si conserva
+        val j = JSONObject().put("quando", System.currentTimeMillis()).put("immagini", JSONArray(immagini.take(TETTO).onEach { it.remove("delete") }))
+        val tmp = File(ctx.filesDir, "archivio.json.tmp"); tmp.writeText(j.toString()); tmp.renameTo(file(ctx))
+    }
+
+    @Synchronized fun leggi(ctx: Context): Pair<Long, List<Immagine>>? = try { JSONObject(file(ctx).readText()).let { it.optLong("quando") to it.arr("immagini").oggetti().map(Immagine::da) } } catch (_: Exception) { null }
+    @Synchronized fun butta(ctx: Context) { file(ctx).delete() }
+}
+
 /** Una domanda da fare prima di procedere: il server dice che l'immagine e' in uso. */
 class Domanda(val titolo: String, val testo: String, val tasto: String, val si: () -> Unit)
 
@@ -80,6 +109,14 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
         private set
     var dettaglio by mutableStateOf<Dettaglio?>(null)
         private set
+    /** Perche' il dettaglio non c'e'. */
+    var senzaDettaglio by mutableStateOf("")
+        private set
+    /** Il server non risponde: si guarda la copia sul telefono, di questo momento. 0 = si legge dal server. */
+    var copiaDel by mutableLongStateOf(0L)
+        private set
+    /** La scheda ha modifiche da salvare. */
+    var daSalvare by mutableStateOf(false)
     var scelte by mutableStateOf(emptySet<String>())
     /** Modifiche in corso: i tasti aspettano. */
     var lavoro by mutableStateOf(false)
@@ -88,6 +125,7 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
 
     private var giro = 0
     private var lettura: Job? = null
+    private var copiatura: Job? = null
     private var viste = -1        // foto caricate quando si e' letto l'elenco
     private val server get() = Preferenze.server(app)
     private fun token() = Segreti.token(app) ?: throw ApiErrore(401, "Telefono non collegato.")
@@ -106,7 +144,7 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
 
     fun aggiorna() { cambiato(); leggi(daCapo = true) }
     fun altre() { if (!carico && !finite && errore.isEmpty()) leggi(daCapo = false) }
-    fun riprova() = leggi(daCapo = immagini.isEmpty())
+    fun riprova() = leggi(daCapo = immagini.isEmpty() || copiaDel > 0)
 
     private fun leggi(daCapo: Boolean) {
         lettura?.cancel()
@@ -126,11 +164,30 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
                     val gia = immagini.mapTo(HashSet()) { it.codice }
                     val nuove = lette.filter { it.codice !in gia }
                     immagini += nuove
-                    finite = p >= j.optInt("pages", 1)
+                    finite = p >= j.optInt("pages", 1); copiaDel = 0
                     if (finite || nuove.isNotEmpty()) break
                     p++
                 }
-            } catch (e: ApiErrore) { if (g == giro) { errore = e.message!!; if (daCapo) viste = -1 } } finally { if (g == giro) carico = false }
+                if (daCapo) copia()
+            } catch (e: ApiErrore) {
+                val c = if (g == giro && daCapo && e.http == 0 && f.vista != Vista.CESTINO) withContext(Dispatchers.IO) { Copia.leggi(app) } else null
+                if (g == giro) {
+                    if (daCapo) viste = -1
+                    if (c == null) errore = e.message!!
+                    else { immagini.clear(); immagini += c.second.filter(f::trova); totale = immagini.size; finite = true; copiaDel = c.first; scelte = scelte intersect immagini.map { it.codice }.toSet() }
+                }
+            } finally { if (g == giro) carico = false }
+        }
+    }
+
+    private fun copia() {
+        copiatura?.cancel()
+        copiatura = scope.launch {
+            try {
+                val tutte = mutableListOf<JSONObject>(); var p = 1
+                do { val j = Api.cerca(server, token(), Filtro(), p, 100); tutte += j.arr("images").oggetti() } while (p++ < j.optInt("pages", 1) && p <= 20)
+                withContext(Dispatchers.IO) { Copia.salva(app, tutte) }
+            } catch (_: ApiErrore) { /* resta quella di prima */ }
         }
     }
 
@@ -141,8 +198,10 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
         lettura?.cancel(); giro++; carico = false; viste = -1
         filtro = Filtro(); immagini.clear(); totale = 0; finite = false; errore = ""; scelte = emptySet()
         aperta = null; scheda = null; dettaglio = null; domanda = null
+        copiaDel = 0; daSalvare = false; senzaDettaglio = ""
         Provini.dimentica()
-        scope.launch(Dispatchers.IO) { Api.dimenticaImmagini(app) }
+        val c = copiatura
+        scope.launch(Dispatchers.IO) { c?.cancelAndJoin(); Copia.butta(app); Api.dimenticaImmagini(app) }
     }
 
     /* ---------------------------------------------------------- modifiche */
@@ -167,7 +226,7 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
                     }
                 }
             } finally { lavoro = false }
-            if (bene > 0) cambiato()
+            if (bene > 0) { cambiato(); copia() }
             when {
                 male > 0 -> avvisa(if (quali.size == 1) perche else quante(male, "Una non è riuscita: ", "# non sono riuscite: ") + perche)
                 inUso.isEmpty() -> { if (fatto.isNotEmpty() && bene > 0) avvisa(fatto); poi() }
@@ -190,13 +249,19 @@ class Archivio(private val app: Context, private val scope: CoroutineScope, priv
 
     /* ---------------------------------------------------------- scheda e link */
 
-    fun apri(i: Immagine) { scheda = i; dettaglio = null; rileggi(i.codice) }
-    fun chiudiScheda() { scheda = null; dettaglio = null }
+    fun apri(i: Immagine) { daSalvare = false; scheda = i; dettaglio = null; senzaDettaglio = ""; rileggi(i.codice) }
+    fun chiudiScheda() { scheda = null; dettaglio = null; daSalvare = false }
+
+    /** Di fianco alla griglia: passando a un'altra, le modifiche non salvate si perdono solo se lo si dice. */
+    fun affianca(i: Immagine) {
+        if (scheda?.codice == i.codice) return
+        if (daSalvare) domanda = Domanda("Passare a un'altra?", "Le modifiche alla scheda aperta si perdono.", "Passa all'altra") { apri(i) } else apri(i)
+    }
 
     private fun rileggi(codice: String) {
         scope.launch {
-            try { val d = Dettaglio.da(Api.dettaglio(server, token(), codice).obj("image")); if (scheda?.codice == codice) dettaglio = d }
-            catch (e: ApiErrore) { if (scheda?.codice == codice) avvisa(e.message!!) }
+            try { val d = Dettaglio.da(Api.dettaglio(server, token(), codice).obj("image")); if (scheda?.codice == codice) { dettaglio = d; senzaDettaglio = "" } }
+            catch (e: ApiErrore) { if (scheda?.codice == codice) senzaDettaglio = e.message!! }
         }
     }
 

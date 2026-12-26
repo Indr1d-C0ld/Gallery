@@ -28,7 +28,13 @@
 
 /* Versione di Gallery, la stessa della prima voce di CHANGELOG.md (lo controlla
  * il banco) e del tag su GitHub. La vede solo chi entra nel pannello. */
-const GALLERY_VERSION = '1.3.0';
+const GALLERY_VERSION = '1.4.0';
+
+/* L'app per Android uscita con questa versione (app-android/app/build.gradle.kts,
+ * lo controlla il banco): l'app la legge da ?what=info e avvisa se la sua e' piu'
+ * vecchia, senza chiedere niente a nessun altro. */
+const ANDROID_APP_VERSION = '1.2.0';
+const ANDROID_APP_URL = 'https://github.com/Indr1d-C0ld/Gallery/releases/latest';
 
 function gallery_migrations(): array {
   return [

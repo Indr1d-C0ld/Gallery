@@ -45,6 +45,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
@@ -75,14 +77,28 @@ private fun nome(i: Immagine) = i.titolo.ifEmpty { "Senza titolo" }
 
 /* ------------------------------------------------------------------ la griglia */
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Sfoglia(vm: Gallery) {
-    val a = vm.archivio; val t = LocalTema.current; val f = a.filtro; val info = vm.info
+    val a = vm.archivio; val t = LocalTema.current; val info = vm.info
     if (info != null && !info.sfogliabile) return Column(Modifier.padding(horizontal = 18.dp)) {
         Testata("l'archivio"); Spacer(Modifier.height(18.dp))
         Cornice { Text("Per sfogliare l'archivio serve Gallery 1.3.0 o più recente: sul server c'è la ${info.versione}. Caricare funziona lo stesso.") }
     }
+    val due = dueColonne()
+    Row(Modifier.fillMaxSize()) {   // la griglia resta sempre al suo posto: aprendo la scheda non perde il punto
+        Griglia(vm, Modifier.weight(1f))
+        if (due) a.scheda?.let { VerticalDivider(color = t.bordo); Box(Modifier.weight(1.15f)) { key(it.codice) { Scheda(vm, it, true) } } }
+    }
+}
+
+/** Sul tablet la scheda sta di fianco alla griglia, dritto o coricato; sul telefono le passa sopra. */
+@Composable
+private fun dueColonne() = LocalConfiguration.current.smallestScreenWidthDp >= 600
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Griglia(vm: Gallery, modifier: Modifier) {
+    val a = vm.archivio; val t = LocalTema.current; val f = a.filtro; val info = vm.info; val due = dueColonne()
     LaunchedEffect(Unit) { a.entra() }
     val griglia = rememberLazyGridState(); val fuoco = LocalFocusManager.current
     var testo by rememberSaveable { mutableStateOf(f.testo) }
@@ -95,15 +111,22 @@ internal fun Sfoglia(vm: Gallery) {
     var elenco by remember { mutableStateOf("") }
     val scelta = a.scelte.isNotEmpty()
     BackHandler(scelta) { a.scelte = emptySet() }
+    val cerca = remember { FocusRequester() }
+    LaunchedEffect(vm.scorciatoia) {
+        if (vm.scorciatoia == Gallery.CERCA) {
+            griglia.scrollToItem(0); delay(150); try { cerca.requestFocus() } catch (_: IllegalStateException) { }
+            vm.scorciatoia = ""   // per ultima: cambiandola questo blocco si interrompe
+        }
+    }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize()) {
         PullToRefreshBox(a.carico && a.immagini.isNotEmpty() && griglia.firstVisibleItemIndex == 0, { a.aggiorna() }, Modifier.weight(1f)) {
-            LazyVerticalGrid(GridCells.Adaptive(if (LocalConfiguration.current.screenWidthDp >= 600) 150.dp else 104.dp), Modifier.fillMaxSize(), griglia, PaddingValues(18.dp, 0.dp, 18.dp, 18.dp),
+            LazyVerticalGrid(GridCells.Adaptive(if (LocalConfiguration.current.screenWidthDp >= if (due && a.scheda != null) 900 else 600) 150.dp else 104.dp), Modifier.fillMaxSize(), griglia, PaddingValues(18.dp, 0.dp, 18.dp, 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "testa", span = { GridItemSpan(maxLineSpan) }) {
                     Column {
                         Testata(if (a.carico && a.immagini.isEmpty()) "cerco…" else quante(a.totale, "una immagine", "# immagini"), if (f.vista == Vista.CESTINO) "cestino" else if (f.vista == Vista.PRIVATE) "private" else null)
-                        OutlinedTextField(testo, { testo = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Cerca") }, singleLine = true,
+                        OutlinedTextField(testo, { testo = it }, Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(cerca), label = { Text("Cerca") }, singleLine = true,
                             leadingIcon = { Icon(Icons.Outlined.Search, null) },
                             trailingIcon = if (testo.isEmpty()) null else ({ Icona(Icons.Outlined.Close, "Cancella la ricerca") { testo = "" } }),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -115,10 +138,14 @@ internal fun Sfoglia(vm: Gallery) {
                             if (info?.puo("private") == true) Filtra("Private", f.vista == Vista.PRIVATE) { vista(Vista.PRIVATE) }
                             if (info?.puo("edit") == true) Filtra("Cestino", f.vista == Vista.CESTINO) { vista(Vista.CESTINO) }
                         }
+                        if (a.copiaDel > 0) Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Il server non risponde. Copia sul telefono, aggiornata: ${quando(a.copiaDel)}.", Modifier.weight(1f), color = t.matita, style = MaterialTheme.typography.bodySmall)
+                            TextButton({ a.riprova() }) { Text("Riprova") }
+                        }
                     }
                 }
                 items(a.immagini, key = { it.codice }, contentType = { "foto" }) { i ->
-                    Casella(i, i.codice in a.scelte, scelta, { if (scelta) a.scegli(i) else { fuoco.clearFocus(); a.aperta = i.codice } }, { a.scegli(i) })
+                    Casella(i, i.codice in a.scelte, scelta, due && a.scheda?.codice == i.codice, { if (scelta) a.scegli(i) else { fuoco.clearFocus(); if (due) a.affianca(i) else a.aperta = i.codice } }, { a.scegli(i) })
                 }
                 item(key = "piede", span = { GridItemSpan(maxLineSpan) }) {
                     when {
@@ -167,13 +194,16 @@ private fun <T> Elenco(titolo: String, voci: List<Pair<T, String>>, ora: T, chiu
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Casella(i: Immagine, scelta: Boolean, scegliendo: Boolean, tocca: () -> Unit, tieni: () -> Unit) {
+private fun Casella(i: Immagine, scelta: Boolean, scegliendo: Boolean, aperta: Boolean, tocca: () -> Unit, tieni: () -> Unit) {
     val t = LocalTema.current; val ctx = LocalContext.current
     val img by produceState(Provini.pronta(i, Provini.MINIATURA), i.codice, i.versioneMini) { if (value == null) value = try { Provini.leggi(ctx, i, Provini.MINIATURA) } catch (_: ApiErrore) { null } }
-    Box(Modifier.aspectRatio(1f).background(t.cornice).border(if (scelta) 3.dp else 1.dp, if (scelta) t.accento else t.bordo)
+    Box(Modifier.aspectRatio(1f).background(t.cornice).border(if (scelta || aperta) 3.dp else 1.dp, if (scelta || aperta) t.accento else t.bordo)
         .combinedClickable(onLongClickLabel = "Scegli", onLongClick = tieni, onClick = tocca)
         .semantics { contentDescription = nome(i) + (if (i.privata) ", privata" else ""); if (scegliendo) selected = scelta }) {
-        Box(Modifier.fillMaxSize().padding(5.dp).background(t.carta2)) { img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+        Box(Modifier.fillMaxSize().padding(5.dp).background(t.carta2)) {
+            img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                ?: Text(i.titolo, Modifier.align(Alignment.Center).padding(4.dp), color = t.tenue, style = MaterialTheme.typography.labelSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
         @Composable fun segno(ic: ImageVector, dove: Alignment, colore: Color) = Icon(ic, null, Modifier.align(dove).padding(8.dp).background(t.cornice, MaterialTheme.shapes.small).padding(3.dp).size(16.dp), colore)
         if (i.privata) segno(Icons.Outlined.Lock, Alignment.BottomEnd, t.tenue)
         if (scelta) segno(Icons.Outlined.Check, Alignment.TopStart, t.accento)
@@ -239,7 +269,7 @@ private fun Scrivi(titolo: String, campo: String, aiuto: String, nomi: List<Albu
 internal fun Sopra(vm: Gallery) {
     val a = vm.archivio
     a.aperta?.let { if (a.immagini.isNotEmpty()) SchermoIntero(vm, it) }
-    a.scheda?.let { key(it.codice) { Scheda(vm, it) } }
+    a.scheda?.let { if (!dueColonne()) key(it.codice) { Scheda(vm, it) } }
     a.domanda?.let { d ->
         AlertDialog({ a.domanda = null }, title = { Text(d.titolo, style = MaterialTheme.typography.titleLarge) }, text = { Text(d.testo) },
             confirmButton = { Tasto(d.tasto) { a.domanda = null; d.si() } }, dismissButton = { TextButton({ a.domanda = null }) { Text("Annulla") } })
@@ -256,8 +286,10 @@ private fun SchermoIntero(vm: Gallery, codice: String) {
     val i = a.immagini.getOrNull(pagine.currentPage) ?: a.immagini.last()
     LaunchedEffect(i.codice) { a.aperta = i.codice }
     LaunchedEffect(pagine.currentPage, a.immagini.size) { if (pagine.currentPage >= a.immagini.size - 5) a.altre() }
-    BackHandler(a.scheda == null) { a.aperta = null }
-    val finestra = LocalActivity.current?.window; val scuro = LocalTema.current.scuro; val conScheda = a.scheda != null
+    val due = dueColonne()   // la scheda sta gia' sotto, di fianco alla griglia
+    val conScheda = a.scheda != null && !due
+    BackHandler(!conScheda) { a.aperta = null }
+    val finestra = LocalActivity.current?.window; val scuro = LocalTema.current.scuro
     DisposableEffect(scuro, conScheda) {   // icone di sistema chiare sul nero; sotto la scheda, quelle del tema
         val c = finestra?.let { WindowCompat.getInsetsController(it, it.decorView) }
         val nere = conScheda && !scuro; c?.isAppearanceLightStatusBars = nere; c?.isAppearanceLightNavigationBars = nere
@@ -290,7 +322,7 @@ private fun SchermoIntero(vm: Gallery, codice: String) {
                         } else if (puo?.puo("share") == true) Chiara(Icons.Outlined.Timer, "Link a scadenza") { chiede = "link" }
                         if (puo?.puo("edit") == true) Chiara(Icons.Outlined.Delete, "Sposta nel cestino") { chiede = "cestino" }
                     }
-                    Chiara(Icons.Outlined.Info, "Scheda") { a.apri(i) }
+                    Chiara(Icons.Outlined.Info, "Scheda") { if (due) { a.aperta = null; a.affianca(i) } else a.apri(i) }
                 }
             }
         }
@@ -390,7 +422,7 @@ private fun NuovoLink(vm: Gallery, i: Immagine, chiudi: () -> Unit) {
 /* ------------------------------------------------------------------ la scheda */
 
 @Composable
-private fun Scheda(vm: Gallery, i: Immagine) {
+private fun Scheda(vm: Gallery, i: Immagine, fianco: Boolean = false) {
     val a = vm.archivio; val t = LocalTema.current; val ctx = LocalContext.current; val info = vm.info
     val modifica = info?.puo("edit") == true && !i.cestinata
     var titolo by rememberSaveable { mutableStateOf(i.titolo) }
@@ -407,16 +439,19 @@ private fun Scheda(vm: Gallery, i: Immagine) {
         if (privata != i.privata) put("private", if (privata) "1" else "0")
     }
     val esci = { if (modifica && cambi.isNotEmpty()) chiede = "esci" else a.chiudiScheda() }
+    LaunchedEffect(modifica && cambi.isNotEmpty()) { a.daSalvare = modifica && cambi.isNotEmpty() }
     BackHandler { esci() }
-    Box(Modifier.fillMaxSize().carta(t).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding(), Alignment.TopCenter) {
+    Box(if (fianco) Modifier.fillMaxSize() else Modifier.fillMaxSize().carta(t).pointerInput(Unit) { detectTapGestures { } }.safeDrawingPadding(), Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(12.dp)) {
-                Testata("la scheda", if (i.cestinata) "nel cestino" else if (i.privata) "privata" else null)
+                val timbro = if (i.cestinata) "nel cestino" else if (i.privata) "privata" else null
+                if (!fianco) Testata("la scheda", timbro)
+                if (fianco) Box(Modifier.padding(top = 18.dp).fillMaxWidth().height(340.dp).background(Color.Black).clickable(onClickLabel = "Schermo intero") { a.aperta = i.codice }, Alignment.Center) { Fotografia(i, true) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(96.dp).background(t.cornice).border(1.dp, t.bordo).padding(5.dp)) { Provini.pronta(i, Provini.MINIATURA)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
-                    Column(Modifier.padding(start = 12.dp)) {
+                    if (!fianco) Box(Modifier.size(96.dp).background(t.cornice).border(1.dp, t.bordo).padding(5.dp)) { Provini.pronta(i, Provini.MINIATURA)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+                    Column(Modifier.padding(start = if (fianco) 0.dp else 12.dp)) {
                         Text("${i.larga} × ${i.alta} · ${peso(i.byte)}", style = Macchina)
-                        Text(i.mime.substringAfter('/').uppercase() + " · " + quando(i.data), style = Macchina, color = t.tenue)
+                        Text(i.mime.substringAfter('/').uppercase() + " · " + quando(i.data) + if (fianco && timbro != null) " · $timbro" else "", style = Macchina, color = t.tenue)
                         Text(i.codice, style = Macchina, color = t.tenue)
                     }
                 }
@@ -442,7 +477,8 @@ private fun Scheda(vm: Gallery, i: Immagine) {
                     if (i.etichette.isNotEmpty()) Text(i.etichette.joinToString(" ") { "#$it" }, color = t.tenue)
                 }
                 val d = a.dettaglio
-                if (d == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else {
+                if (d == null) { if (a.senzaDettaglio.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth()) else Cornice { Text("Uso e link a scadenza non si possono leggere. ${a.senzaDettaglio}", color = t.tenue) } }
+                else {
                     if (info?.puo("share") == true && !i.cestinata) Cornice {
                         Text("Link a scadenza", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                         if (d.link.isEmpty()) Text("Nessuno.", color = t.tenue)
@@ -477,7 +513,7 @@ private fun Scheda(vm: Gallery, i: Immagine) {
                 Tasto("Chiudi", if (modifica) Modifier else Modifier.weight(1f)) { esci() }
                 if (modifica) Tasto(if (a.lavoro) "Un momento…" else "Salva", Modifier.weight(1f), pieno = true, attivo = cambi.isNotEmpty() && !a.lavoro) {
                     val c = cambi + ("action" to "update")
-                    a.applica(listOf(i), fatto = "Salvata", poi = a::chiudiScheda) { c }
+                    a.applica(listOf(i), fatto = "Salvata", poi = { if (!fianco) a.chiudiScheda() }) { c }
                 }
             }
         }

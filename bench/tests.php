@@ -2030,6 +2030,7 @@ group("Token dell'API con permessi", function () use ($C, $WWW) {
   $i = $api($up, 'GET', 'images.php?what=info')['json'];
   check('info: chi è, permessi e limiti; con il solo caricare niente album né etichette', ($i['app'] ?? '') === 'gallery' && $i['version'] === GALLERY_VERSION && $i['token'] === ['name' => 'Solo <b>caricare</b>', 'scopes' => ['upload'], 'expires_at' => null]
     && $i['limits']['bytes'] === 20971520 && in_array('image/webp', $i['limits']['types'], true) && !isset($i['albums']) && !isset($i['tags']), json_encode($i));
+  check('  info: l\'ultima versione dell\'app per Android e dove si scarica', ($i['android'] ?? null) === ['version' => ANDROID_APP_VERSION, 'url' => ANDROID_APP_URL] && str_starts_with(ANDROID_APP_URL, 'https://'));
   $send($up, make_img('tok4', 336, 222, 'png'), ['folder' => 'Album segreto', 'private' => '1']);
   $al = fn(string $tok) => array_column($api($tok, 'GET', 'images.php?what=info')['json']['albums'] ?? [], 'n', 'name');
   check('  leggere: gli album, ma non il nome di uno tutto privato', isset($al($rd)['Token']) && !isset($al($rd)['Album segreto']) && ($al($all)['Album segreto'] ?? 0) === 1 && strtotime($api($rd, 'GET', 'images.php?what=info')['json']['token']['expires_at']) > time());
@@ -2167,6 +2168,8 @@ group('Numero di versione', function () use ($WWW) {
   preg_match('~^## (\d+\.\d+\.\d+) — \d{4}-\d{2}-\d{2} — ~m', (string) file_get_contents("$WWW/CHANGELOG.md"), $m, PREG_OFFSET_CAPTURE);
   $first = strpos((string) file_get_contents("$WWW/CHANGELOG.md"), "\n## ") + 1;
   check('la stessa nel codice e nella prima voce del CHANGELOG', ($m[1][0] ?? '') === GALLERY_VERSION && $m[0][1] === $first, GALLERY_VERSION . ' / ' . ($m[1][0] ?? '-'));
+  preg_match('~versionName = "([\d.]+)"~', (string) @file_get_contents("$WWW/app-android/app/build.gradle.kts"), $a);
+  check('  quella dell\'app per Android è la stessa dei suoi sorgenti', ($a[1] ?? '') === ANDROID_APP_VERSION, ANDROID_APP_VERSION . ' / ' . ($a[1] ?? '-'));
   check('  si vede nel pannello', str_contains(browser_get('/gallery/admin/')['body'], 'Pannello admin · ' . GALLERY_VERSION) && str_contains(browser_get('/gallery/admin/?v=cruscotto')['body'], 'Gallery ' . GALLERY_VERSION));
   $out = req('GET', '/gallery/p/nonesiste')['body'] . req('GET', '/gallery/a/' . str_repeat('A', 22))['body'];
   check('  non sulle pagine aperte a tutti', $out !== '' && !str_contains($out, GALLERY_VERSION));

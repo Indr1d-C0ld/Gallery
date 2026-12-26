@@ -157,15 +157,16 @@ function api_auth(string $scope): void {
 }
 
 /* Che cosa serve a un programma per presentarsi: chi e', che cosa puo' fare,
- * quanto grande puo' essere un file. Album ed etichette solo a chi puo'
- * leggere, e senza «private» si contano le sole pubbliche: il nome di un album
+ * quanto grande puo' essere un file, qual e' l'ultima versione dell'app per
+ * Android. Album ed etichette solo a chi puo' leggere, e senza «private» si contano le sole pubbliche: il nome di un album
  * tutto privato non deve trapelare. */
 function api_info(): array {
   global $API_CALLER, $API_SCOPES_NOW, $MAX_BYTES, $MAX_PIXELS, $ALLOWED, $BASE_URL;
   $exp = $API_CALLER['expires_at'] ?? null;
   $out = ['ok' => true, 'app' => 'gallery', 'version' => GALLERY_VERSION, 'url' => $BASE_URL,
           'token' => ['name' => (string) $API_CALLER['name'], 'scopes' => $API_SCOPES_NOW, 'expires_at' => $exp === null ? null : date('c', (int) $exp)],
-          'limits' => ['bytes' => (int) $MAX_BYTES, 'pixels' => (int) $MAX_PIXELS, 'types' => array_keys($ALLOWED)]];
+          'limits' => ['bytes' => (int) $MAX_BYTES, 'pixels' => (int) $MAX_PIXELS, 'types' => array_keys($ALLOWED)],
+          'android' => ['version' => ANDROID_APP_VERSION, 'url' => ANDROID_APP_URL]];
   if (!api_can('read')) return $out;
   $see = api_can('private') ? '' : ' AND i.private=0';
   $out['albums'] = db()->query("SELECT i.folder AS name, COUNT(*) AS n FROM images i

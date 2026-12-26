@@ -108,6 +108,10 @@ object Preferenze {
     fun chieste(ctx: Context): Boolean = p(ctx).getBoolean("notifiche_chieste", false)
     fun segnaChieste(ctx: Context) { p(ctx).edit().putBoolean("notifiche_chieste", true).apply() }
 
+    /** La versione nuova dell'app a cui si e' risposto «Non ora»: si riparla della successiva. */
+    fun saltata(ctx: Context): String = p(ctx).getString("saltata", "")!!
+    fun saltata(ctx: Context, v: String) { p(ctx).edit().putString("saltata", v).apply() }
+
     fun dimentica(ctx: Context) { p(ctx).edit().remove("info").remove("album").apply() }
 }
 

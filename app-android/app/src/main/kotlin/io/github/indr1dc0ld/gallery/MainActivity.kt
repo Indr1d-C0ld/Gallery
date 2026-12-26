@@ -32,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
@@ -105,7 +107,7 @@ private fun Impalcatura(vm: Gallery) {
         Box((if (libera) Modifier else Modifier.widthIn(max = 720.dp)).fillMaxSize()) {
             when {
                 !vm.collegato -> Collega(vm)
-                !libera -> Componi(vm)
+                !libera -> vm.daRitoccare?.let { Ritocca(vm, it) } ?: Componi(vm)
                 else -> Pagine(vm)
             }
         }
@@ -192,9 +194,9 @@ internal fun Proposte(nomi: List<Album>, scegli: (String) -> Unit) {
 }
 
 @Composable
-private fun Provino(id: String, lato: Int) {
+private fun Provino(id: String, lato: Int, giro: Int = 0) {
     val ctx = LocalContext.current; val t = LocalTema.current
-    val img by produceState<ImageBitmap?>(null, id) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(Coda.provino(ctx, id).path)?.asImageBitmap() } }
+    val img by produceState<ImageBitmap?>(null, id, giro) { value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(Coda.provino(ctx, id).path)?.asImageBitmap() } }
     Box(Modifier.size(lato.dp).background(t.carta2).border(1.dp, t.bordo)) {
         img?.let { Image(it, null, Modifier.fillMaxSize().padding(3.dp), contentScale = ContentScale.Crop) }
     }
@@ -282,7 +284,7 @@ private fun Componi(vm: Gallery) {
             items(vm.bozza, key = { it.id }) { f ->
                 Cornice {
                     Row {
-                        Provino(f.id, if (vm.bozza.size == 1) 110 else 84)
+                        Provino(f.id, if (vm.bozza.size == 1) 110 else 84, f.giro)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(f.nome.ifEmpty { "Foto" }, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -290,7 +292,10 @@ private fun Componi(vm: Gallery) {
                             if (f.nota.isNotEmpty()) Text(f.nota, color = if (f.leggibile) t.accento else t.matita, style = MaterialTheme.typography.labelSmall)
                             if (f.leggibile) Campo(f.titolo, { f.titolo = it }, "Titolo", Modifier.padding(top = 2.dp))
                         }
-                        Icona(Icons.Outlined.Close, "Togli ${f.nome.ifEmpty { "la foto" }}") { vm.togliDallaBozza(f) }
+                        Column {
+                            Icona(Icons.Outlined.Close, "Togli ${f.nome.ifEmpty { "la foto" }}") { vm.togliDallaBozza(f) }
+                            if (f.ferma) Icona(Icons.Outlined.Crop, "Ritaglia o copri ${f.nome.ifEmpty { "la foto" }}") { vm.daRitoccare = f }
+                        }
                     }
                     if (f.leggibile) {
                         if (vm.bozza.size == 1) Campo(f.alt, { f.alt = it }, "Descrizione", Modifier.padding(top = 6.dp), aiuto = "Per chi non può vedere la foto.", righe = 4)
@@ -335,6 +340,18 @@ private fun Foglio(vm: Gallery) {
         val f = File(File(ctx.cacheDir, "scatti"), scatto)
         if (ok && scatto.isNotEmpty() && f.length() > 0) vm.scattata(f) else f.delete()
     }
+    val scatta: () -> Unit = {
+        val d = File(ctx.cacheDir, "scatti").apply { mkdirs() }
+        scatto = "scatto-${System.currentTimeMillis()}.jpg"
+        try { fotocamera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.file", File(d, scatto))) }
+        catch (_: ActivityNotFoundException) { vm.avvisi.trySend("Nessuna app per la fotocamera") }
+    }
+    val prendi = { scegli.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    LaunchedEffect(vm.scorciatoia) {
+        val cosa = vm.scorciatoia
+        if (cosa == Gallery.SCATTA || cosa == Gallery.SCEGLI) { vm.scorciatoia = ""; if (cosa == Gallery.SCATTA) scatta() else prendi() }
+    }
+    var saltata by remember { mutableStateOf(Preferenze.saltata(ctx)) }
     var scollega by remember { mutableStateOf(false) }
     val lotti = voci.groupBy { it.lotto }.toSortedMap(reverseOrder())
 
@@ -347,15 +364,22 @@ private fun Foglio(vm: Gallery) {
                 ApriPannello(vm)
             }
         }
+        vm.info?.takeIf { it.appNuova(BuildConfig.VERSION_NAME) && it.app != saltata }?.let { i ->
+            item(key = "nuova") {
+                Cornice {
+                    Text("È uscita la versione ${i.app} dell'app", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    Text("Si installa sopra questa: collegamento ed elenco restano.", Modifier.padding(vertical = 6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Tasto("Vai a scaricarla", icona = Icons.Outlined.FileDownload) { try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(i.appDove))) } catch (_: ActivityNotFoundException) { vm.avvisi.trySend("Nessun browser sul telefono") } }
+                        TextButton({ Preferenze.saltata(ctx, i.app); saltata = i.app }) { Text("Non ora") }
+                    }
+                }
+            }
+        }
         item(key = "tasti") {
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) {
-                Tasto("Scegli foto", Modifier.weight(1f), Icons.Outlined.PhotoLibrary, pieno = true) { scegli.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                Tasto("Scatta", Modifier.weight(1f), Icons.Outlined.PhotoCamera) {
-                    val d = File(ctx.cacheDir, "scatti").apply { mkdirs() }
-                    scatto = "scatto-${System.currentTimeMillis()}.jpg"
-                    try { fotocamera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.file", File(d, scatto))) }
-                    catch (_: ActivityNotFoundException) { vm.avvisi.trySend("Nessuna app per la fotocamera") }
-                }
+                Tasto("Scegli foto", Modifier.weight(1f), Icons.Outlined.PhotoLibrary, pieno = true, azione = prendi)
+                Tasto("Scatta", Modifier.weight(1f), Icons.Outlined.PhotoCamera, azione = scatta)
             }
         }
         if (voci.isEmpty()) item(key = "vuoto") {

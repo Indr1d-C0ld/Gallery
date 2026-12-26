@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,7 +21,12 @@ import java.io.File
 import java.util.UUID
 
 /** Una foto scelta e non ancora mandata: gia' copiata nell'app, perche' il permesso di chi la condivide scade. */
-class Foto(val id: String, val nome: String, val byte: Long, val nota: String, val leggibile: Boolean) {
+class Foto(val id: String, val nome: String, byte: Long, nota: String, val leggibile: Boolean, val ferma: Boolean) {
+    var byte by mutableLongStateOf(byte)
+    var nota by mutableStateOf(nota)
+    /** Ritaglio e zone coperte, e quante volte il file e' stato riscritto. */
+    var ritocco by mutableStateOf(Ritocco())
+    var giro by mutableIntStateOf(0)
     var titolo by mutableStateOf("")
     var alt by mutableStateOf("")
 }
@@ -72,7 +78,7 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
                 val i = Info.da(j)
                 if (!i.puo("upload")) throw ApiErrore(403, "Questo token non ha il permesso di caricare.")
                 // un'altra Gallery: cio' che era in coda non e' per lei
-                if (collegato && s != this@Gallery.server) { Invio.ferma(app); Coda.svuota(app); bozza.clear(); album = "" }
+                if (collegato && s != this@Gallery.server) { Invio.ferma(app); Coda.svuota(app); bozza.clear(); daRitoccare = null; album = "" }
                 archivio.dimentica()
                 Preferenze.server(app, s); Segreti.token(app, t); Preferenze.info(app, j)
                 info = i; collegato = true; richiesta = null; rifiutato = ""
@@ -91,13 +97,23 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
 
     fun scollega() {
         Invio.ferma(app); Segreti.token(app, null); Preferenze.dimentica(app); Coda.svuota(app)
-        archivio.dimentica(); bozza.clear(); info = null; rifiutato = ""; album = ""; sfoglia = false; collegato = false; erroreCollega = ""
+        archivio.dimentica(); bozza.clear(); daRitoccare = null; info = null; rifiutato = ""; album = ""; sfoglia = false; collegato = false; erroreCollega = ""
     }
 
     /* ---------------------------------------------------------- foto in arrivo */
 
+    /** Una scorciatoia dell'icona da eseguire appena la sua pagina e' sullo schermo. */
+    var scorciatoia by mutableStateOf("")
+
+    private fun esegui(cosa: String) {
+        if (!collegato) return
+        if (bozza.isNotEmpty() || daPreparare > 0) { avvisi.trySend("Prima manda o annulla le foto già scelte"); return }
+        archivio.aperta = null; sfoglia = cosa == CERCA; scorciatoia = cosa
+    }
+
     fun intento(i: Intent) {
         when (i.action) {
+            SCATTA, SCEGLI, CERCA -> esegui(i.action!!)
             Intent.ACTION_VIEW -> {
                 erroreCollega = ""
                 richiesta = leggiCollegamento(i.dataString)
@@ -132,16 +148,9 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
                     try {
                         val nome = fonte(o)
                         val px = Immagini.miniatura(o, Coda.provino(app, id)); val ok = px > 0
-                        val tetto = info?.pixelMax ?: 40_000_000L
-                        val nota = when {
-                            !ok -> "Il telefono non riesce a leggerla"
-                            px > tetto -> "${px / 1_000_000} megapixel: la riduco a ${tetto / 1_000_000}"
-                            o.length() > (info?.byteMax ?: Long.MAX_VALUE) -> "Troppo pesante: la comprimo"
-                            tipoDa(o) == null -> "Diventa JPEG"
-                            else -> ""
-                        }
+                        val nota = if (ok) nota(o, px) else "Il telefono non riesce a leggerla"
                         if (!ok) o.delete()
-                        Foto(id, nome, o.length(), nota, ok)
+                        Foto(id, nome, o.length(), nota, ok, ok && tipoDa(o) != "image/gif")
                     } catch (_: Exception) { o.delete(); null }   // l'altra app l'ha tolta o non la concede piu'
                 }
                 daPreparare--
@@ -150,18 +159,62 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun nota(o: File, px: Long): String {
+        val tetto = info?.pixelMax ?: PIXEL
+        return when {
+            px > tetto -> "${px / 1_000_000} megapixel: la riduco a ${tetto / 1_000_000}"
+            o.length() > (info?.byteMax ?: Long.MAX_VALUE) -> "Troppo pesante: la comprimo"
+            tipoDa(o) == null -> "Diventa JPEG"
+            else -> ""
+        }
+    }
+
+    /** La foto aperta per ritagliarla o coprirne una parte. */
+    var daRitoccare by mutableStateOf<Foto?>(null)
+    var ritoccando by mutableStateOf(false)
+        private set
+
+    /**
+     * Si riparte sempre dalla foto com'era. Se qualcosa va storto resta il file di prima e lo si dice,
+     * con il ritocco ancora aperto: una zona che si crede coperta non deve partire scoperta.
+     */
+    fun ritocca(f: Foto, r: Ritocco) {
+        if (ritoccando) return
+        if (r == f.ritocco) { daRitoccare = null; return }
+        ritoccando = true
+        viewModelScope.launch {
+            val esito = withContext(Dispatchers.IO) {
+                val o = Coda.originale(app, f.id); val prima = Coda.prima(app, f.id)
+                try {
+                    if (!prima.exists()) { val t = File(prima.path + ".tmp"); o.copyTo(t, true); check(t.renameTo(prima)) }
+                    if (r.vuoto) { val t = File(o.path + ".tmp"); prima.copyTo(t, true); check(t.renameTo(o)) }
+                    else check(Immagini.ritocca(prima, o, r, info?.pixelMax ?: PIXEL))
+                    val px = Immagini.miniatura(o, Coda.provino(app, f.id)); check(px > 0)
+                    o.length() to nota(o, px)
+                } catch (_: Exception) { null }
+            }
+            ritoccando = false
+            if (esito == null) avvisi.trySend("Non sono riuscito a riscrivere la foto: non è cambiata")
+            else {
+                f.byte = esito.first; f.nota = listOf(if (r.vuoto) "" else "Ritoccata", esito.second).filter { it.isNotEmpty() }.joinToString(" · ")
+                f.ritocco = r; f.giro++; daRitoccare = null
+            }
+        }
+    }
+
     private fun nomeDi(u: Uri): String = try {
         app.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }.orEmpty()
     } catch (_: Exception) { "" }
 
-    fun togliDallaBozza(f: Foto) { bozza -= f; Coda.originale(app, f.id).delete(); Coda.provino(app, f.id).delete() }
+    fun togliDallaBozza(f: Foto) { bozza -= f; Coda.butta(app, f.id) }
     fun annullaBozza() { bozza.toList().forEach(::togliDallaBozza); privata = false }
 
     fun manda() {
         val lotto = System.currentTimeMillis()
         val a = album.trim()
         val voci = bozza.filter { it.leggibile }.map { Voce(it.id, lotto, it.titolo.trim(), it.alt.trim(), a, privata) }
-        if (voci.isEmpty() || daPreparare > 0) return
+        if (voci.isEmpty() || daPreparare > 0 || ritoccando) return
+        voci.forEach { Coda.prima(app, it.id).delete() }
         Preferenze.album(app, a)
         Coda.aggiungi(app, voci)
         bozza.filter { !it.leggibile }.forEach { Coda.provino(app, it.id).delete() }
@@ -174,5 +227,6 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
         Invio.programma(app)
     }
 
-    companion object { const val TETTO = 50 }
+    companion object { const val TETTO = 50; const val SCATTA = "io.github.indr1dc0ld.gallery.SCATTA"; const val SCEGLI = "io.github.indr1dc0ld.gallery.SCEGLI"; const val CERCA = "io.github.indr1dc0ld.gallery.CERCA"
+        private const val PIXEL = 40_000_000L }
 }

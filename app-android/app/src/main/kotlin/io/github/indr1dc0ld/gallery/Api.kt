@@ -89,8 +89,12 @@ data class Album(val nome: String, val quante: Int)
 data class Info(
     val versione: String, val nome: String, val permessi: List<String>,
     val byteMax: Long, val pixelMax: Long, val album: List<Album>, val etichette: List<Album> = emptyList(),
+    /** L'ultima versione dell'app che questa Gallery conosce, e dove si scarica. Da Gallery 1.4.0. */
+    val app: String = "", val appDove: String = "",
 ) {
     fun puo(p: String) = p in permessi
+    /** C'e' una versione dell'app piu' nuova di [mia]? */
+    fun appNuova(mia: String) = app.isNotEmpty() && appDove.isNotEmpty() && !almeno(mia, app)
     /** L'archivio si sfoglia da Gallery 1.3.0: prima l'API non consegnava le immagini. */
     val sfogliabile get() = puo("read") && almeno(versione, "1.3.0")
     companion object {
@@ -98,7 +102,8 @@ data class Info(
             val t = j.obj("token"); val l = j.obj("limits")
             return Info(j.str("version"), t.str("name"), t.arr("scopes").stringhe(),
                 l.optLong("bytes", 20L * 1024 * 1024), l.optLong("pixels", 40_000_000L),
-                voci(j, "albums"), voci(j, "tags"))
+                voci(j, "albums"), voci(j, "tags"),
+                j.obj("android").str("version"), j.obj("android").str("url").takeIf { it.startsWith("https://") }.orEmpty())
         }
         private fun voci(j: JSONObject, k: String) = j.arr(k).oggetti().map { Album(it.str("name"), it.optInt("n")) }
     }
@@ -209,9 +214,14 @@ object Api {
         val r = immagine(server, token, codice)
         val u = r.build().url.newBuilder().addQueryParameter("file", "1").addQueryParameter(misura.substringBefore('='), misura.substringAfter('=')).addQueryParameter("v", versione)
         r.url(u.build()).header("Accept", "image/*").cacheControl(CacheControl.Builder().maxStale(30, TimeUnit.DAYS).build())
-        return chiama(perImmagini(ctx), r.build()) { rs ->
+        val leggi = { rs: Response ->
             if (!rs.isSuccessful) throw ApiErrore(rs.code, "Immagine non disponibile (HTTP ${rs.code}).")
             rs.body.bytes()
+        }
+        return try { chiama(perImmagini(ctx), r.build(), leggi) } catch (e: ApiErrore) {
+            // senza rete va bene anche una copia piu' vecchia
+            if (e.http != 0) throw e
+            try { chiama(perImmagini(ctx), r.cacheControl(CacheControl.FORCE_CACHE).build(), leggi) } catch (_: ApiErrore) { throw e }
         }
     }
 
