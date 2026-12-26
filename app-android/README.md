@@ -17,7 +17,7 @@ Kotlin e Compose, da Android 9, senza servizi esterni. Per caricare serve Galler
 - **Modificare:** titolo, descrizione, album, etichette, privata. Con una pressione lunga se ne scelgono più d'una.
 - **Condividere:** link normale, oppure a scadenza, che si revoca dalla scheda.
 - **Cestino:** se l'immagine è in uso l'app dice dove e chiede conferma. Per sempre si elimina solo dal pannello.
-- **Permessi:** l'app mostra solo quello che il token consente; quali sono si legge in fondo alla pagina «Carica».
+- **Permessi:** l'app mostra solo quello che il token consente; quali sono si legge in fondo alla pagina «Carica». Se il token viene revocato, l'app lo dice e porta al pannello.
 
 ## Compilare
 

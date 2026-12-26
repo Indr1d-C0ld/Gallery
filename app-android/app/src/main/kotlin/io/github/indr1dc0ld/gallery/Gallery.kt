@@ -30,6 +30,9 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
         private set
     var info by mutableStateOf(Preferenze.info(app))
         private set
+    /** Il server rifiuta il token (revocato o scaduto): perche'. Vuoto se va bene. */
+    var rifiutato by mutableStateOf("")
+        private set
     /** Un collegamento arrivato dal pannello, da confermare. */
     var richiesta by mutableStateOf<Richiesta?>(null)
     var collegando by mutableStateOf(false)
@@ -50,7 +53,6 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
     init {
         Coda.carica(app); Invio.canali(app)
         if (Coda.voci.value.any { it.stato == Stato.ATTESA }) Invio.programma(app, subito = false)
-        aggiornaInfo()
     }
 
     /* ---------------------------------------------------------- collegamento */
@@ -73,22 +75,23 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
                 if (collegato && s != this@Gallery.server) { Invio.ferma(app); Coda.svuota(app); bozza.clear(); album = "" }
                 archivio.dimentica()
                 Preferenze.server(app, s); Segreti.token(app, t); Preferenze.info(app, j)
-                info = i; collegato = true; richiesta = null
+                info = i; collegato = true; richiesta = null; rifiutato = ""
                 avvisi.trySend("Collegato a Gallery")
             } catch (e: ApiErrore) { erroreCollega = e.message!! } finally { collegando = false }
         }
     }
 
-    private fun aggiornaInfo() {
+    fun aggiornaInfo() {
         val t = Segreti.token(app) ?: return
         viewModelScope.launch {
-            try { val j = Api.info(server, t); if (Segreti.token(app) == t) { Preferenze.info(app, j); info = Info.da(j) } } catch (_: ApiErrore) { /* restano gli album dell'ultima volta */ }
+            try { val j = Api.info(server, t); if (Segreti.token(app) == t) { Preferenze.info(app, j); info = Info.da(j); rifiutato = "" } }
+            catch (e: ApiErrore) { if (e.http == 401 && Segreti.token(app) == t) rifiutato = e.message!! /* altrimenti restano gli album dell'ultima volta */ }
         }
     }
 
     fun scollega() {
         Invio.ferma(app); Segreti.token(app, null); Preferenze.dimentica(app); Coda.svuota(app)
-        archivio.dimentica(); bozza.clear(); info = null; album = ""; sfoglia = false; collegato = false; erroreCollega = ""
+        archivio.dimentica(); bozza.clear(); info = null; rifiutato = ""; album = ""; sfoglia = false; collegato = false; erroreCollega = ""
     }
 
     /* ---------------------------------------------------------- foto in arrivo */

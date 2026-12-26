@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
         setIntent(Intent())
     }
 
-    override fun onResume() { super.onResume(); inPrimoPiano = true }
+    override fun onResume() { super.onResume(); inPrimoPiano = true; vm.aggiornaInfo() }
     override fun onPause() { inPrimoPiano = false; super.onPause() }
 
     companion object { @Volatile var inPrimoPiano = false }
@@ -217,9 +217,7 @@ private fun Collega(vm: Gallery) {
             Text("Dal telefono apri il pannello di Gallery, poi Strumenti e «Collega questo telefono». Il pannello passa all'app l'indirizzo e un token solo suo: la password resta nel browser.",
                 Modifier.padding(vertical = 10.dp))
             if (vm.bozza.isNotEmpty()) Text(quante(vm.bozza.size, "La foto scelta aspetta qui.", "Le # foto scelte aspettano qui."), Modifier.padding(bottom = 10.dp), color = t.tenue, style = MaterialTheme.typography.labelMedium)
-            if (vm.server.isNotEmpty()) Tasto("Apri il pannello", Modifier.fillMaxWidth(), Icons.Outlined.Link, pieno = true) {
-                try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(vm.server + "/admin/index.php?v=strumenti#app"))) } catch (_: ActivityNotFoundException) { vm.avvisi.trySend("Nessun browser sul telefono") }
-            }
+            if (vm.server.isNotEmpty()) ApriPannello(vm)
             if (!aMano) TextButton({ aMano = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("Scrivi indirizzo e token a mano") }
             else {
                 Spacer(Modifier.height(12.dp))
@@ -320,6 +318,14 @@ private fun Componi(vm: Gallery) {
 /* ------------------------------------------------------------------ il foglio: scegliere, e le ultime mandate */
 
 @Composable
+private fun ApriPannello(vm: Gallery) {
+    val ctx = LocalContext.current
+    Tasto("Apri il pannello", Modifier.fillMaxWidth(), Icons.Outlined.Link, pieno = true) {
+        try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(vm.server + "/admin/index.php?v=strumenti#app"))) } catch (_: ActivityNotFoundException) { vm.avvisi.trySend("Nessun browser sul telefono") }
+    }
+}
+
+@Composable
 private fun Foglio(vm: Gallery) {
     val t = LocalTema.current; val ctx = LocalContext.current
     val voci by Coda.voci.collectAsStateWithLifecycle()
@@ -334,6 +340,13 @@ private fun Foglio(vm: Gallery) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 0.dp, 18.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(key = "testa") { Testata(try { URI(vm.server).host } catch (_: Exception) { vm.server }, vm.info?.nome?.ifEmpty { null }) }
+        if (vm.rifiutato.isNotEmpty()) item(key = "rifiutato") {
+            Cornice {
+                Text("Collegamento scaduto", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(vm.rifiutato, Modifier.padding(vertical = 10.dp))
+                ApriPannello(vm)
+            }
+        }
         item(key = "tasti") {
             Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(10.dp)) {
                 Tasto("Scegli foto", Modifier.weight(1f), Icons.Outlined.PhotoLibrary, pieno = true) { scegli.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
@@ -370,7 +383,7 @@ private fun Foglio(vm: Gallery) {
             Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
                 HorizontalDivider(color = t.bordo)
                 Text("App ${BuildConfig.VERSION_NAME}" + (vm.info?.let { " · Gallery ${it.versione}" } ?: ""), Modifier.padding(top = 10.dp), color = t.tenue, style = MaterialTheme.typography.labelSmall)
-                vm.info?.let { Text("Permessi: " + it.permessi.joinToString(", ") { p -> PERMESSI[p] ?: p }, color = t.tenue, style = MaterialTheme.typography.labelSmall) }
+                if (vm.rifiutato.isEmpty()) vm.info?.let { Text("Permessi: " + it.permessi.joinToString(", ") { p -> PERMESSI[p] ?: p }, color = t.tenue, style = MaterialTheme.typography.labelSmall) }
                 Row {
                     if (voci.any { it.stato == Stato.FATTA }) TextButton({ Coda.togliFatte(ctx) }) { Text("Pulisci l'elenco") }
                     TextButton({ scollega = true }) { Text("Scollega il telefono") }
