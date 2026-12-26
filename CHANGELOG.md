@@ -4,6 +4,25 @@ Dalla 1.0.0 le versioni hanno un numero, `X.Y.Z`: cambia **X** quando per
 aggiornare bisogna fare qualcosa a mano, **Y** quando arrivano novità, **Z**
 quando ci sono solo correzioni. Prima le voci portavano la data.
 
+## 1.3.0 — 2026-12-26 — L'archivio sul telefono
+
+**Novità.** L'app per Android (1.1.0) sfoglia l'archivio: griglia, ricerca,
+album ed etichette, private e cestino, immagine a schermo intero. Cambia titolo,
+descrizione, album, etichette e stato di privata, anche su più immagini insieme;
+sposta nel cestino e ripristina; crea e revoca i link a scadenza.
+
+**API.** `image.php?c=CODICE&file=1` consegna l'immagine (con `thumb=1` o
+`w=LARGHEZZA` quella ridotta) con gli stessi permessi del dettaglio, quindi anche
+le private. Non conta come immagine in uso. Il campo `version` cambia quando il
+file viene sostituito.
+
+**Correzioni.** L'elenco ha un ordine certo anche fra immagini con la stessa data:
+sfogliando le pagine nessuna si salta o si ripete.
+
+**Da fare all'aggiornamento.** Nulla.
+
+**Banco.** 674 prove, 673 sull'archivio di esempio.
+
 ## 1.2.0 — 2026-12-25 — App per Android
 
 **Novità.** Un'app nativa per Android (`app-android/`): le foto condivise da

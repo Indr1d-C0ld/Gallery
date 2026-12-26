@@ -478,7 +478,7 @@ function gallery_search(array $o): array {
   [$terms, $tags] = search_parse($q);
   if (($o['tag'] ?? '') !== '') $tags[] = norm_tag((string) $o['tag']);
 
-  $from = 'images i'; $where = []; $args = []; $order = $trash ? 'i.deleted_at DESC' : 'i.created_at DESC';
+  $from = 'images i'; $where = []; $args = []; $order = $trash ? 'i.deleted_at DESC, i.id DESC' : 'i.created_at DESC, i.id DESC';   // a parità d'istante un ordine certo: le pagine non saltano righe
   $useFts = $terms && fts5_available();
   foreach ($terms as [$col, $v]) {
     [$sql, $a] = search_term($col, $v, $useFts);

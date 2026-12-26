@@ -1,5 +1,5 @@
 <?php
-/* Una sola immagine: GET dettaglio, DELETE nel cestino, POST action=...
+/* Una sola immagine: GET dettaglio (o, con file=1, il file), DELETE nel cestino, POST action=...
  * (vedi l'elenco in _api.php). Cestinare o rendere privata un'immagine
  * ancora in uso (statistiche dai log) risponde 409 senza force=1: e'
  * l'avviso del pannello, per i programmi. */
@@ -19,6 +19,9 @@ $busy   = fn() => $force ? [] : in_use_notes([$short]);
 
 switch ($act) {
   case 'get':
+    // Il file, con gli stessi permessi del dettaglio. Non passa da /i/: guardare
+    // l'archivio da un programma non deve contare come immagine in uso.
+    if (get_str('file') === '1') send_image($r, get_str('thumb') === '1', get_int('w', 0, 0, 100000), 'private');
     api_out(200, ['ok' => true, 'image' => api_image($r, true)]);
 
   case 'update':

@@ -43,6 +43,9 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
     var privata by mutableStateOf(false)
     val avvisi = Channel<String>(Channel.BUFFERED)
     val server get() = Preferenze.server(app)
+    val archivio = Archivio(app, viewModelScope, { avvisi.trySend(it) }, ::aggiornaInfo)
+    /** Quale delle due pagine si vede: false = caricare, true = l'archivio. */
+    var sfoglia by mutableStateOf(false)
 
     init {
         Coda.carica(app); Invio.canali(app)
@@ -68,6 +71,7 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
                 if (!i.puo("upload")) throw ApiErrore(403, "Questo token non ha il permesso di caricare.")
                 // un'altra Gallery: cio' che era in coda non e' per lei
                 if (collegato && s != this@Gallery.server) { Invio.ferma(app); Coda.svuota(app); bozza.clear(); album = "" }
+                archivio.dimentica()
                 Preferenze.server(app, s); Segreti.token(app, t); Preferenze.info(app, j)
                 info = i; collegato = true; richiesta = null
                 avvisi.trySend("Collegato a Gallery")
@@ -84,7 +88,7 @@ class Gallery(private val app: Application) : AndroidViewModel(app) {
 
     fun scollega() {
         Invio.ferma(app); Segreti.token(app, null); Preferenze.dimentica(app); Coda.svuota(app)
-        bozza.clear(); info = null; album = ""; collegato = false; erroreCollega = ""
+        archivio.dimentica(); bozza.clear(); info = null; album = ""; sfoglia = false; collegato = false; erroreCollega = ""
     }
 
     /* ---------------------------------------------------------- foto in arrivo */

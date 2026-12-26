@@ -51,4 +51,29 @@ class BaseTest {
         val ms = g.minusDays(1).atTime(14, 40).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         assertEquals("ieri 14:40", quando(ms, g))
     }
+
+    @Test fun versioni() {
+        assertTrue(almeno("1.3.0", "1.3.0")); assertTrue(almeno("1.10.0", "1.3.0")); assertTrue(almeno("2.0", "1.3.0"))
+        assertTrue(!almeno("1.2.9", "1.3.0")); assertTrue(!almeno("", "1.3.0"))
+    }
+
+    @Test fun nomiDiEtichette() {
+        assertEquals(listOf("viaggi", "Roma antica"), etichette(" viaggi, #Roma   antica,,VIAGGI"))
+        assertEquals(emptyList<String>(), etichette(" , "))
+    }
+
+    @Test fun filtri() {
+        val i = Immagine("a", "", "", "", "", "", "Viaggi", listOf("Roma"), 1, 1, "", 1, 0, privata = false, cestinata = false)
+        assertTrue(Filtro().tiene(i)); assertTrue(Filtro(album = "Viaggi", etichetta = "roma").tiene(i))
+        assertTrue(!Filtro(album = "").tiene(i)); assertTrue(!Filtro(vista = Vista.PRIVATE).tiene(i)); assertTrue(!Filtro(vista = Vista.CESTINO).tiene(i))
+        assertTrue(!Filtro().tiene(i.copy(cestinata = true))); assertTrue(Filtro(vista = Vista.CESTINO).tiene(i.copy(cestinata = true)))
+    }
+
+    @Test fun schermo() {
+        assertEquals(1000 to 800, daSchermo(1000, 800))
+        val (w, h) = daSchermo(1000, 20000); assertTrue(h <= 8192 && w in 400..410)
+        val (a, b) = daSchermo(8000, 6000); assertTrue(a.toLong() * b <= 12_000_000)
+    }
+
+    @Test fun data() { assertEquals(1766650000000, istante("2025-12-25T09:06:40+01:00")); assertEquals(0, istante("ieri")) }
 }

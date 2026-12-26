@@ -31,6 +31,16 @@ fun peso(b: Long): String = if (b < 1048576) "${maxOf(1, b / 1024)} KB" else "%.
 /** «1 foto», «3 foto»: foto non cambia, il resto della frase si'. */
 fun quante(n: Int, una: String, tante: String): String = if (n == 1) una else tante.replace("#", "$n")
 
+/** Confronta versioni «1.10.2»; quella illeggibile vale zero. */
+fun almeno(versione: String, minima: String): Boolean {
+    fun n(s: String) = s.split('.').map { it.toIntOrNull() ?: 0 }.let { v -> List(3) { v.getOrElse(it) { 0 } } }
+    val a = n(versione); val b = n(minima)
+    return (0..2).firstOrNull { a[it] != b[it] }?.let { a[it] > b[it] } ?: true
+}
+
+/** «viaggi, Roma ,viaggi» -> [viaggi, Roma]: senza vuoti ne' doppioni, maiuscole a parte. */
+fun etichette(s: String): List<String> = s.split(',').map { it.trim().trimStart('#').replace(Regex("\\s+"), " ") }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+
 /** «14:40» oggi, «ieri 14:40», «21 dic 14:40», «21/12/2025». */
 fun quando(ms: Long, oggi: LocalDate = LocalDate.now()): String {
     val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()); val g = t.toLocalDate()

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoCamera
@@ -40,8 +42,10 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -95,23 +99,51 @@ private fun Impalcatura(vm: Gallery) {
     val t = LocalTema.current
     val avvisi = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { for (a in vm.avvisi) { avvisi.currentSnackbarData?.dismiss(); avvisi.showSnackbar(a) } }
+    val libera = vm.bozza.isEmpty() && vm.daPreparare == 0 && vm.collegato
     Box(Modifier.fillMaxSize().carta(t).safeDrawingPadding(), Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+        // testi e moduli non oltre una riga comoda; l'archivio usa tutto lo schermo
+        Box((if (libera) Modifier else Modifier.widthIn(max = 720.dp)).fillMaxSize()) {
             when {
                 !vm.collegato -> Collega(vm)
-                vm.bozza.isNotEmpty() || vm.daPreparare > 0 -> Componi(vm)
-                else -> Foglio(vm)
+                !libera -> Componi(vm)
+                else -> Pagine(vm)
             }
         }
-        SnackbarHost(avvisi, Modifier.align(Alignment.BottomCenter))
     }
+    if (libera) Sopra(vm)
+    Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.BottomCenter) { SnackbarHost(avvisi, Modifier.padding(bottom = 64.dp)) }
     vm.richiesta?.let { Conferma(vm, it) }
+}
+
+/** Caricare e sfogliare: due pagine, con le linguette in basso. L'archivio solo se il token puo' leggere. */
+@Composable
+private fun Pagine(vm: Gallery) {
+    val t = LocalTema.current
+    val due = vm.info?.puo("read") == true
+    val pagine = rememberSaveableStateHolder()
+    BackHandler(due && vm.sfoglia && vm.archivio.scelte.isEmpty()) { vm.sfoglia = false }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) { pagine.SaveableStateProvider(due && vm.sfoglia) { if (due && vm.sfoglia) Sfoglia(vm) else Box(Modifier.fillMaxSize(), Alignment.TopCenter) { Box(Modifier.widthIn(max = 720.dp)) { Foglio(vm) } } } }
+        if (due && vm.archivio.scelte.isEmpty()) {
+            HorizontalDivider(color = t.bordo)
+            Row(Modifier.fillMaxWidth().background(t.cornice)) {
+                listOf(Triple(false, "Carica", Icons.Outlined.FileUpload), Triple(true, "Archivio", Icons.Outlined.PhotoLibrary)).forEach { (quale, nome, icona) ->
+                    val qui = vm.sfoglia == quale; val colore = if (qui) t.accento else t.tenue
+                    Row(Modifier.weight(1f).selectable(qui, role = Role.Tab) { vm.sfoglia = quale }.drawBehind { if (qui) drawRect(colore, size = size.copy(height = 3.dp.toPx())) }.heightIn(min = 54.dp),
+                        Arrangement.Center, Alignment.CenterVertically) {
+                        Icon(icona, null, Modifier.size(20.dp), colore); Spacer(Modifier.width(8.dp))
+                        Text(nome, color = colore, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ pezzi comuni */
 
 @Composable
-private fun Testata(sotto: String? = null, timbro: String? = null) {
+internal fun Testata(sotto: String? = null, timbro: String? = null) {
     val t = LocalTema.current
     Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -125,13 +157,13 @@ private fun Testata(sotto: String? = null, timbro: String? = null) {
 }
 
 @Composable
-private fun Cornice(modifier: Modifier = Modifier, contenuto: @Composable ColumnScope.() -> Unit) {
+internal fun Cornice(modifier: Modifier = Modifier, contenuto: @Composable ColumnScope.() -> Unit) {
     val t = LocalTema.current
     Column(modifier.fillMaxWidth().background(t.cornice, RoundedCornerShape(3.dp)).border(1.dp, t.bordo, RoundedCornerShape(3.dp)).padding(14.dp), content = contenuto)
 }
 
 @Composable
-private fun Tasto(testo: String, modifier: Modifier = Modifier, icona: ImageVector? = null, pieno: Boolean = false, attivo: Boolean = true, azione: () -> Unit) {
+internal fun Tasto(testo: String, modifier: Modifier = Modifier, icona: ImageVector? = null, pieno: Boolean = false, attivo: Boolean = true, azione: () -> Unit) {
     val t = LocalTema.current
     val dentro: @Composable RowScope.() -> Unit = {
         if (icona != null) { Icon(icona, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)) }
@@ -143,13 +175,21 @@ private fun Tasto(testo: String, modifier: Modifier = Modifier, icona: ImageVect
 }
 
 @Composable
-private fun Icona(i: ImageVector, nome: String, azione: () -> Unit) = IconButton(azione) { Icon(i, nome, tint = LocalTema.current.tenue) }
+internal fun Icona(i: ImageVector, nome: String, azione: () -> Unit) = IconButton(azione) { Icon(i, nome, tint = LocalTema.current.tenue) }
 
 @Composable
-private fun Campo(v: String, cambia: (String) -> Unit, nome: String, modifier: Modifier = Modifier, tastiera: KeyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+internal fun Campo(v: String, cambia: (String) -> Unit, nome: String, modifier: Modifier = Modifier, tastiera: KeyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                   aiuto: String? = null, nascosto: Boolean = false, righe: Int = 1) =
     OutlinedTextField(v, cambia, modifier.fillMaxWidth(), label = { Text(nome) }, supportingText = aiuto?.let { { Text(it) } }, keyboardOptions = tastiera,
         singleLine = righe == 1, maxLines = righe, visualTransformation = if (nascosto) PasswordVisualTransformation() else VisualTransformation.None)
+
+/** Nomi gia' usati, da toccare invece di riscriverli. */
+@Composable
+internal fun Proposte(nomi: List<Album>, scegli: (String) -> Unit) {
+    if (nomi.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        nomi.take(40).forEach { a -> SuggestionChip({ scegli(a.nome) }, { Text("${a.nome} · ${a.quante}", style = MaterialTheme.typography.labelMedium) }) }
+    }
+}
 
 @Composable
 private fun Provino(id: String, lato: Int) {
@@ -230,15 +270,12 @@ private fun Componi(vm: Gallery) {
             item(key = "album") {
                 Cornice {
                     Campo(vm.album, { vm.album = it }, "Album", aiuto = "Vuoto: senza album. Un nome nuovo ne crea uno.")
-                    val proposti = vm.info?.album.orEmpty().filter { it.nome != vm.album && (vm.album.isBlank() || it.nome.contains(vm.album.trim(), true)) }
-                        .ifEmpty { vm.info?.album.orEmpty().filter { it.nome != vm.album } }
-                    if (proposti.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                        proposti.take(40).forEach { a -> SuggestionChip({ vm.album = a.nome }, { Text("${a.nome} · ${a.quante}", style = MaterialTheme.typography.labelMedium) }) }
-                    }
+                    val tutti = vm.info?.album.orEmpty().filter { it.nome != vm.album }
+                    Proposte(tutti.filter { it.nome.contains(vm.album.trim(), true) }.ifEmpty { tutti }) { vm.album = it }
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp).toggleable(vm.privata, role = Role.Switch) { vm.privata = it }, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(if (vm.bozza.size > 1) "Private" else "Privata", style = MaterialTheme.typography.titleSmall)
-                            Text("Si vede solo dal pannello: niente link pubblico.", color = t.tenue, style = MaterialTheme.typography.bodySmall)
+                            Text("Si vede solo dal pannello e da qui: niente link pubblico.", color = t.tenue, style = MaterialTheme.typography.bodySmall)
                         }
                         Switch(vm.privata, null)
                     }
@@ -333,6 +370,7 @@ private fun Foglio(vm: Gallery) {
             Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
                 HorizontalDivider(color = t.bordo)
                 Text("App ${BuildConfig.VERSION_NAME}" + (vm.info?.let { " · Gallery ${it.versione}" } ?: ""), Modifier.padding(top = 10.dp), color = t.tenue, style = MaterialTheme.typography.labelSmall)
+                vm.info?.let { Text("Permessi: " + it.permessi.joinToString(", ") { p -> PERMESSI[p] ?: p }, color = t.tenue, style = MaterialTheme.typography.labelSmall) }
                 Row {
                     if (voci.any { it.stato == Stato.FATTA }) TextButton({ Coda.togliFatte(ctx) }) { Text("Pulisci l'elenco") }
                     TextButton({ scollega = true }) { Text("Scollega il telefono") }

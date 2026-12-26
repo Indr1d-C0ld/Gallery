@@ -2039,6 +2039,24 @@ group("Token dell'API con permessi", function () use ($C, $WWW) {
   check('  collegare il telefono: il collegamento porta indirizzo e un token che funziona, una volta sola', rawurldecode($m[1] ?? '') . '/' === $C['base'] . '/gallery/' && count($api($m[2] ?? '', 'GET', 'images.php?what=info')['json']['token']['scopes'] ?? []) === 5
     && str_contains($v, 'Collega questo telefono') && !str_contains(browser_get('/gallery/admin/index.php?v=strumenti')['body'], 'intent://collega'), $m[0] ?? 'manca');
 
+  // --- il file (file=1), per l'app: gli stessi permessi del dettaglio
+  $F = $send($all, make_img('tok5', 1100, 420, 'png'), ['title' => 'Larga', 'folder' => 'Token'])['json']['id'];
+  $get = fn(string $tok, string $c, string $x = '') => $api($tok, 'GET', "image.php?c=$c&file=1$x"); $disk = fn(string $c) => file_get_contents("$WWW/uploads/" . row($c)['filename']);
+  $kind = fn(array $r) => $r['code'] === 200 ? (getimagesizefromstring($r['body']) ?: [0, 0, 'mime' => '?']) : [0, 0, 'mime' => $r['code']];
+  check('file: originale, versione ridotta e miniatura', $get($rd, $F)['body'] === $disk($F) && ($k = $kind($get($rd, $F, '&w=600')))[0] === 640 && $k['mime'] === 'image/webp' && $kind($get($rd, $F, '&thumb=1'))[0] === 320);
+  check('  privata: solo con il permesso; per gli altri non esiste', $get($upr, $P)['body'] === $disk($P) && $kind($get($upr, $P, '&thumb=1'))[0] > 0 && $get($rd, $P)['code'] === 404 && $get($rd, $P, '&thumb=1')['code'] === 404);
+  check('  nel cestino: solo a chi può modificare', $get($all, $T)['body'] === $disk($T) && $get($rd, $T)['code'] === 404);
+  check('  senza leggere: 403; senza token: 401', $deny($get($up, $F), 'read') && $get('', $F)['code'] === 401);
+  check('  non conta come immagine in uso', stats_parse_line(trim(alog(1, '10:00:00', "/gallery/api/image.php?c=$F&file=1", 200, '-', UA_FF)), ['esempio.test']) === null);
+  $v0 = $api($rd, 'GET', "image.php?c=$F")['json']['image']['version'] ?? ''; db_bench()->prepare("UPDATE images SET filename=replace(filename, '.png', '.r1766650000.png') WHERE short=?")->execute([$F]);
+  $v1 = $api($rd, 'GET', "images.php?q=id:$F")['json']['images'][0]['version'] ?? ''; db_bench()->prepare("UPDATE images SET filename=replace(filename, '.r1766650000', '') WHERE short=?")->execute([$F]);
+  check('  la versione cambia se il file viene sostituito', $v0 !== '' && $v1 !== $v0 && str_contains($v1, '1766650000'), "$v0 / $v1");
+
+  $st = db_bench()->prepare("SELECT short FROM images WHERE folder='Token' AND deleted_at IS NULL AND private=0 ORDER BY id DESC"); $st->execute(); $want = $st->fetchAll(PDO::FETCH_COLUMN);
+  db_bench()->exec("UPDATE images SET created_at=1766650000 WHERE folder='Token'"); $seen = [];
+  for ($n = 1; $n <= count($want); $n++) $seen[] = $api($rd, 'GET', "images.php?folder=Token&per=1&page=$n")['json']['images'][0]['id'] ?? '';
+  check('elenco: a parità di data le pagine non saltano e non ripetono', count($want) > 1 && $seen === $want, implode(' ', $seen) . ' / ' . implode(' ', $want));
+
   // --- modificare
   $r = $api($ed, 'POST', "image.php?c=$A", ['action' => 'update', 'title' => 'Cambiato']);
   check('modificare: titolo cambiato', $r['code'] === 200 && row($A)['title'] === 'Cambiato' && isset($r['json']['image']['delete']));

@@ -16,6 +16,7 @@
  *   GET    api/images.php?q=&folder=&tag=&page=&per=&trash=1&private=0|1
  *   GET    api/images.php?what=info           chi sono: permessi e limiti; con «leggere», album ed etichette
  *   GET    api/image.php?c=CODICE             dettaglio: etichette, uso, link a scadenza
+ *   GET    api/image.php?c=CODICE&file=1     l'immagine stessa, anche privata o nel cestino; thumb=1 o w=LARGHEZZA
  *   POST   api/image.php?c=CODICE  action=update   title, alt, folder, tags, private
  *                                  action=trash    (anche DELETE)   force=1 se in uso
  *                                  action=restore
@@ -220,6 +221,7 @@ function api_image(array $r, bool $detail = false): array {
     'public'     => empty($r['private']) && $r['deleted_at'] === null,
     'private'    => !empty($r['private']),
     'trashed'    => $r['deleted_at'] !== null,
+    'version'    => image_version((string) $r['filename']),   // cambia se il file viene sostituito
     'tags'       => $r['tags'] ?? (tags_for([(int) $r['id']])[(int) $r['id']] ?? []),
   ];
   if (api_can('edit')) $out['delete'] = $BASE_URL . '/delete.php?c=' . $r['short'] . '&k=' . $r['delkey'];

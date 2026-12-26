@@ -50,7 +50,7 @@ bash bench/run.sh --sample --serve
 | `admin/passkey.php` | adds a passkey, after confirming the password |
 | `entra.php` / `password.php` | entry page with passkey sign-in; sign-in with the password only |
 | `upload.php` / `api/upload.php` | upload from the form (session + CSRF) and through the API (token in a header); hidden data removed, duplicates recognised |
-| `api/images.php` / `api/image.php` | JSON API: list and search; details, editing, trash, restore, expiring links; `?what=info` returns token scopes, limits and albums |
+| `api/images.php` / `api/image.php` | JSON API: list and search; details, editing, trash, restore, expiring links; `?what=info` returns token scopes, limits and albums; `&file=1` returns the file (`thumb=1` or `w=` for a smaller one), private ones too if the token allows it |
 | `api/telegram.php` | Telegram bot webhook: a photo sent to the bot comes back as a link |
 | `i.php` | serves the image, the thumbnail (`/t/`), smaller versions (`?w=`) and expiring links (`/i/TOKEN`), with ETag/Cache-Control |
 | `album.php` | shared album (`/a/TOKEN`): page, images, password, ZIP |
@@ -295,6 +295,10 @@ installing it. You need PHP with the extensions listed under
 ![The app: photos about to be sent, the list of uploads, the dark theme](docs/img/app.webp)
 
 Photos shared from the phone go to Gallery, HEIC and AVIF included, and the link is ready to paste.
+The app also browses and organises the archive: search, albums, tags, private images, trash, expiring links.
+
+![The archive: the grid, a full-screen picture, its details, the dark theme](docs/img/archivio.webp)
+
 Pair it from the panel: Strumenti, «Collega questo telefono». Sources and build: [app-android](app-android/README.md) (in Italian).
 
 ## Installation
