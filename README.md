@@ -46,7 +46,7 @@ bash bench/run.sh --sample --serve
 | `admin/passkey.php` | aggiunge una passkey, dopo la conferma della password |
 | `entra.php` / `password.php` | pagina d'ingresso con l'accesso con passkey; ingresso con la sola password |
 | `upload.php` / `api/upload.php` | upload da form (sessione + CSRF) e via API (token in intestazione); dati nascosti tolti, doppioni riconosciuti |
-| `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza |
+| `api/images.php` / `api/image.php` | API JSON: elenco e ricerca; dettaglio, modifica, cestino, ripristino, link a scadenza; con `?what=info` permessi del token, limiti e album |
 | `api/telegram.php` | webhook del bot Telegram: una foto mandata al bot torna indietro come link |
 | `i.php` | consegna immagine, miniatura (`/t/`), versioni ridotte (`?w=`) e link a scadenza (`/i/TOKEN`), con ETag/Cache-Control |
 | `album.php` | album condiviso (`/a/TOKEN`): pagina, immagini, password, ZIP |
@@ -284,6 +284,8 @@ installarla. Servono PHP con le estensioni dei requisiti più `curl`, e i comand
   scadenza (`/i/TOKEN`, 22 caratteri casuali, revocabili).
 
 ## App per Android
+
+![L'app: le foto in partenza, l'elenco di quelle caricate, il tema scuro](docs/img/app.webp)
 
 Le foto condivise dal telefono finiscono in Gallery, anche in HEIC e AVIF, e il link è pronto da incollare.
 Si collega dal pannello, Strumenti, «Collega questo telefono». Sorgenti e compilazione: [app-android](app-android/README.md).

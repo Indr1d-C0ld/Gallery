@@ -20,7 +20,8 @@ permesso «private».
 
 **Da fare all'aggiornamento.** Nulla.
 
-**Banco.** 665 prove sull'archivio di esempio.
+**Banco.** 667 prove, 666 sull'archivio di esempio. Le immagini private di un
+archivio vero ora devono risultare non servite in pubblico.
 
 ## 1.1.0 — 2026-12-25 — Accesso con passkey
 

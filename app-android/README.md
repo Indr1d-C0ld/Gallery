@@ -1,5 +1,7 @@
 # Gallery per Android
 
+![L'app](../docs/img/app.webp)
+
 Le foto condivise da un'altra app, scelte o scattate finiscono in Gallery, e il link è pronto da incollare.
 Kotlin e Compose, da Android 9, senza servizi esterni. Serve Gallery 1.2.0 o più recente sul server.
 

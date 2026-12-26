@@ -314,8 +314,13 @@ group('Migrazioni sulla copia del DB reale', function () use (&$live_shorts, &$f
 
 /* ======================================================================= */
 group('Archivio copiato: ogni immagine e miniatura servita', function () use (&$live_shorts, &$first, &$uploaded, &$n_img, &$copy_migrated, $C, $WWW, $TMP, $EXPECT) {
-  $bad_full = []; $bad_thumb = [];
-  foreach (db_bench()->query("SELECT short, filename, mime FROM images ORDER BY id") as $row) {
+  $bad_full = []; $bad_thumb = []; $served = []; $n_priv = 0;
+  foreach (db_bench()->query("SELECT short, filename, mime, private FROM images ORDER BY id") as $row) {
+    if ((int) $row['private'] === 1) {                                  // le private: mai con il link pubblico
+      $n_priv++;
+      foreach (['i', 't'] as $k) if (req('GET', "/gallery/$k/{$row['short']}")['code'] !== 404) $served[] = $row['short'];
+      continue;
+    }
     $r = req('GET', "/gallery/i/{$row['short']}");
     if ($r['code'] !== 200 || $r['body'] !== @file_get_contents("$WWW/uploads/{$row['filename']}") || ($r['h']['content-type'] ?? '') !== $row['mime']) $bad_full[] = $row['short'];
     $t = req('GET', "/gallery/t/{$row['short']}");
@@ -323,6 +328,7 @@ group('Archivio copiato: ogni immagine e miniatura servita', function () use (&$
   }
   check("originali identici ai file ($n_img)", !$bad_full, implode(',', array_slice($bad_full, 0, 5)));
   check("miniature valide ($n_img)", !$bad_thumb, implode(',', array_slice($bad_thumb, 0, 5)));
+  check("le private ($n_priv) non si servono in pubblico", !$served, implode(',', $served));
 });
 
 /* ======================================================================= */
@@ -766,7 +772,7 @@ group('Posizione GPS, orientamento, versioni ridotte, cache', function () use (&
 
   // l) l'archivio copiato: ogni immagine a ?w=640
   $bad = []; $made = 0; $kept = 0;
-  foreach (db_bench()->query("SELECT short, mime, width FROM images WHERE short IN ('" . implode("','", $live_shorts) . "')") as $row) {
+  foreach (db_bench()->query("SELECT short, mime, width FROM images WHERE private=0 AND short IN ('" . implode("','", $live_shorts) . "')") as $row) {
     $d = req('GET', "/gallery/i/{$row['short']}?w=640");
     $ct = $d['h']['content-type'] ?? '';
     $wantDerived = (int) $row['width'] > 640 && $row['mime'] !== 'image/gif';
@@ -2030,7 +2036,7 @@ group("Token dell'API con permessi", function () use ($C, $WWW) {
   check('  senza token: 401; POST: 405', $api('', 'GET', 'images.php?what=info')['code'] === 401 && $api($up, 'POST', 'images.php?what=info', ['x' => '1'])['code'] === 405);
   admin_post(['act' => 'token_new', 'name' => 'Telefono', 'dur' => '0'] + ids_fields(['upload', 'read', 'edit', 'share', 'private'], 'scope'), 'strumenti');
   $v = browser_get('/gallery/admin/index.php?v=strumenti')['body']; preg_match('~href="intent://collega\?u=([^"&]+)&amp;t=(gal_[\w-]{32})#Intent;scheme=gallery-app;package=io\.github\.indr1dc0ld\.gallery;end"~', $v, $m);
-  check('  collegare il telefono: il collegamento porta indirizzo e un token che funziona, una volta sola', rawurldecode($m[1] ?? '') === $C['base'] . '/gallery' && count($api($m[2] ?? '', 'GET', 'images.php?what=info')['json']['token']['scopes'] ?? []) === 5
+  check('  collegare il telefono: il collegamento porta indirizzo e un token che funziona, una volta sola', rawurldecode($m[1] ?? '') . '/' === $C['base'] . '/gallery/' && count($api($m[2] ?? '', 'GET', 'images.php?what=info')['json']['token']['scopes'] ?? []) === 5
     && str_contains($v, 'Collega questo telefono') && !str_contains(browser_get('/gallery/admin/index.php?v=strumenti')['body'], 'intent://collega'), $m[0] ?? 'manca');
 
   // --- modificare
